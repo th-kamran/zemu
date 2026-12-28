@@ -16,6 +16,7 @@
     "test:a11y": "node test/a11y-audit.mjs",
     "test:offline": "node test/offline.mjs",
     "test:clear": "node test/clear-voice-browser.mjs",
+    "test:nepali": "node test/nepali-voice-browser.mjs",
     "test:voice": "node test/voice-studio.mjs",
     "precache": "node test/update-precache.mjs"
   },

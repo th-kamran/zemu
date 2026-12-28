@@ -4,15 +4,19 @@
 // clear; the voice sounds synthetic and tuned, never like a real singer.
 //
 // No singing model runs in browsers today, so this is the practical route.
-// The text-to-speech model is injected (`tts`), so everything here runs and
-// is tested in Node with a fake voice. js/audio/kokoro.js loads the real one.
+// The text-to-speech voices are injected (`voices.en`, `voices.ne`, or
+// `tts` for English alone), so everything here runs and is tested in Node
+// with fake voices. js/audio/kokoro.js loads the real English one (Kokoro),
+// js/audio/nepali-voice.js the Nepali one (Piper); js/core/nepali.js picks
+// the voice for each line.
 //
-//   tts(text, { voice, signal }) -> Promise<{ audio: Float32Array, sampleRate }>
+//   tts(text, { voice }) -> Promise<{ audio: Float32Array, sampleRate, phonemes? }>
 
 import { analyse, fitToNote, applyFades, resample } from './psola.js';
 import { abortError } from './render-queue.js';
-import { lineParts } from '../core/lyrics.js';
+import { lineParts, lineSyllables } from '../core/lyrics.js';
 import { midiToFreq } from '../core/theory.js';
+import { lineLanguage, nepaliSpeech, looksHindi, hasDevanagari } from '../core/nepali.js';
 
 // Voices of the model for the song's voice setting.
 export const CLEAR_VOICES = { female: 'af_heart', male: 'am_michael' };
@@ -45,8 +49,11 @@ export function speechText(line) {
     .slice(0, 600);
 }
 
-// The lead's notes grouped by lyric line, in song seconds.
-export function leadLines(score, leadIn = 0.05) {
+// The lead's notes grouped by lyric line, in song seconds. Each line says
+// which voice sings it (`lang`: 'en', 'ne' or null for the built-in synth,
+// from js/core/nepali.js) and what that voice is asked to say (`speech`).
+// lang: { mode: 'auto' | 'en' | 'ne', songNepali }.
+export function leadLines(score, leadIn = 0.05, lang = {}) {
   const lead = leadTrack(score);
   if (!lead || !score.lyricLines?.length) return [];
   const spb = 60 / score.bpm;
@@ -62,9 +69,23 @@ export function leadLines(score, leadIn = 0.05) {
     while (k < notes.length && notes[k].t < end - 1e-6) mine.push(notes[k++]);
     if (!mine.length) continue;
     const say = speechText(l.text);
+    const latin = isLatinText(say);
+    const which = say ? lineLanguage(say, lang) : null;
+    // English needs every letter in Latin script.
+    const voiceLang = which === 'en' && !latin ? null : which;
+    const speech = voiceLang === 'ne' ? nepaliSpeech(say) : say;
+    // The composer gives each syllable of the lead one note, in order, so
+    // the notes line up with the line's syllables (and their words).
+    const syl = lineSyllables(lineParts(String(l.text)).lead);
+    const aligned = syl.length === mine.length;
+    let word = -1;
     out.push({
-      text: l.text, say, latin: isLatinText(say),
-      notes: mine.map((n) => ({ note: n, t: leadIn + n.t * spb, d: Math.max(0.03, n.d * spb), m: n.m, v: n.v, syl: n.syl || '' })),
+      text: l.text, say, latin, lang: voiceLang, speech,
+      hindi: voiceLang === 'ne' && hasDevanagari(say) && looksHindi(say),
+      notes: mine.map((n, i) => {
+        if (aligned && syl[i].first) word++;
+        return { note: n, t: leadIn + n.t * spb, d: Math.max(0.03, n.d * spb), m: n.m, v: n.v, syl: n.syl || '', ...(aligned ? { word, first: syl[i].first } : {}) };
+      }),
     });
   }
   return out;
@@ -143,7 +164,53 @@ function equalSplit(F, count) {
 
 // Rough relative length of each syllable from its letters.
 export function syllableWeights(syls) {
-  return syls.map((s) => Math.min(2.2, Math.max(0.7, 0.7 + 0.18 * String(s || '').replace(/[^\p{L}]/gu, '').length)));
+  return syls.map((s) => {
+    s = String(s || '');
+    // Devanagari: a letter with its vowel sign; long vowels a little longer.
+    if (/[\u0900-\u097F]/.test(s)) {
+      const consonants = (s.match(/[\u0915-\u0939\u0958-\u095F]/g) || []).length;
+      const long = /[\u093E\u0940\u0942\u0947-\u094C\u0906-\u0914]/.test(s) ? 0.25 : 0;
+      const nasal = /[\u0901-\u0903]/.test(s) ? 0.1 : 0;
+      return Math.min(2, 0.9 + 0.15 * consonants + long + nasal);
+    }
+    return Math.min(2.2, Math.max(0.7, 0.7 + 0.18 * s.replace(/[^\p{L}]/gu, '').length));
+  });
+}
+
+// ---------- Devanagari syllables with no vowel ----------
+// The composer gives every Devanagari letter group a note, but some are
+// spoken without a vowel: a consonant with a halanta (the र् of गर्छु, the
+// क् of क्षमा) and, mostly, a bare consonant at the end of a word (the ल of
+// नेपाल, said "nepaal"). Such a note gets no vowel of its own: the vowel
+// before it is held through it and the consonant is said at its end, so a
+// consonant is never stretched into a note.
+const VIRAMA_END = /[\u0915-\u0939\u0958-\u095F]\u093C?\u094D$/;
+const BARE = /^[\u0915-\u0939\u0958-\u095F]\u093C?[\u0901\u0902]?$/;
+const IPA_VOWEL = /[aeiouəʌɪʊɛɔæɐɑɒɜɨʉyøœɯɤ\u0303ː]/u;
+
+// For a line's notes: true where the note's syllable has no vowel. When the
+// voice reported its phonemes (one group per word), a word-final bare
+// consonant has no vowel exactly when that word's phonemes end in a
+// consonant; otherwise Nepali's rule is used: the final vowel is dropped,
+// except after a halanta letter (सत्य) and in छ (गर्छ, "garchha").
+export function voicelessSyllables(notes, phonemes = '') {
+  const words = String(phonemes || '').trim().split(/\s+/).filter((w) => /\p{L}/u.test(w));
+  const nWords = notes.length && notes[notes.length - 1].word != null ? notes[notes.length - 1].word + 1 : 0;
+  const usePh = words.length && words.length === nWords;
+  return notes.map((n, i) => {
+    const s = n.syl || '';
+    if (!/[\u0900-\u097F]/.test(s)) return false;
+    if (VIRAMA_END.test(s)) return true;
+    if (n.word == null || !BARE.test(s) || /[\u0901\u0902]/.test(s)) return false;
+    const last = i + 1 >= notes.length || notes[i + 1].word !== n.word;
+    if (!last || n.first) return false;
+    if (usePh) {
+      const w = words[n.word].replace(/[^\p{L}\p{M}ː]/gu, '');
+      return !!w && !IPA_VOWEL.test(w.slice(-1));
+    }
+    const prev = notes[i - 1]?.syl || '';
+    return !VIRAMA_END.test(prev) && !/^छ/.test(s);
+  });
 }
 
 // A piece of speech in three parts: the consonants before the vowel (kept as
@@ -201,7 +268,10 @@ function slice(x, a, b, fadeIn, fadeOut) {
 
 // Sings one line into `out` (a buffer at the speech's sample rate, song time
 // 0 at index 0): `speech` is { x, an }, `notes` the line's notes in seconds.
-export function singLine(out, speech, notes, parts) {
+// `dead` (optional): notes whose syllable has no vowel (see
+// voicelessSyllables). The sung note before them is held through them, and
+// their consonants follow it at speaking speed.
+export function singLine(out, speech, notes, parts, dead = null) {
   const { x, an } = speech;
   const sr = an.sr;
   const xf = Math.round(XFADE * sr);
@@ -209,17 +279,46 @@ export function singLine(out, speech, notes, parts) {
     const on = p.onset[1] - p.onset[0];
     return Math.min(on, ONSET_MAX * sr, PRE_MAX * sr);
   });
+  // Voiceless notes with a sung note before them in the line are held.
+  let seen = false;
+  const held = notes.map((_, i) => { const h = !!dead?.[i] && seen; if (!dead?.[i]) seen = true; return h; });
   for (let i = 0; i < notes.length; i++) {
     const n = notes[i], p = parts[i];
     const gain = Math.max(0.2, Math.min(1.3, (n.v || 0.85) / 0.85));
     const t0 = n.t * sr;
     let end = (n.t + n.d) * sr;
-    if (i + 1 < notes.length) end = Math.min(end, notes[i + 1].t * sr - pre[i + 1]);
+    if (held[i]) continue; // said with the note before it
+    // Voiceless notes after this one: hold through them, then say them.
+    let tailAt = 0, tail = [], holding = false;
+    {
+      let k = i + 1;
+      while (k < notes.length && held[k]) k++;
+      if (k > i + 1) {
+        holding = true;
+        end = (notes[k - 1].t + notes[k - 1].d) * sr;
+        if (k < notes.length) end = Math.min(end, notes[k].t * sr - pre[k]);
+        for (let j = i + 1; j < k; j++) {
+          const q = parts[j];
+          const a = q.onset[0], b = q.coda[1] > q.onset[0] ? q.coda[1] : q.onset[1];
+          const len = Math.min(Math.max(0, b - a), ONSET_MAX * sr);
+          if (len > 0) tail.push([a, a + len]);
+        }
+        const tl = tail.reduce((m, [a, b]) => m + (b - a), 0);
+        tailAt = Math.max(t0 + MIN_CORE * sr * 2, end - tl);
+        end = tailAt;
+      }
+    }
+    if (!holding && i + 1 < notes.length) end = Math.min(end, notes[i + 1].t * sr - pre[i + 1]);
+    const sayTail = () => {
+      let at = tailAt;
+      for (const [a, b] of tail) { mixInto(out, slice(x, a, b, xf, xf), at - xf, gain); at += b - a; }
+    };
     const onLen = Math.min(p.onset[1] - p.onset[0], ONSET_MAX * sr);
     const start = t0 - pre[i];
     if (!p.core) {
       // Nothing voiced to hold (a whispered or very short piece): say it.
       mixInto(out, slice(x, p.onset[1] - onLen, p.onset[1], xf, xf), start, gain);
+      if (tail.length) sayTail();
       continue;
     }
     if (onLen > 0) mixInto(out, slice(x, p.onset[1] - onLen, p.onset[1] + xf, Math.min(xf, onLen >> 2), xf), start, gain);
@@ -229,6 +328,7 @@ export function singLine(out, speech, notes, parts) {
     const sung = fitToNote(x, an, p.core[0], p.core[1], Math.round(coreLen + xf), noteHz(n.m, coreLen / sr));
     mixInto(out, sung, coreAt - (onLen > 0 ? xf : 0), gain);
     if (codaLen > 0) mixInto(out, slice(x, p.coda[0] - xf, p.coda[0] + codaLen, xf, xf), coreAt + coreLen - xf, gain);
+    if (tail.length) { tailAt = Math.max(tailAt, coreAt + coreLen + codaLen - xf); sayTail(); }
   }
 }
 
@@ -283,8 +383,8 @@ function unlessAborted(promise, signal) {
   });
 }
 
-async function speak(tts, text, voice, cache, signal) {
-  const key = `${voice}\n${text}`;
+async function speak(tts, text, voice, cache, signal, prefix = '') {
+  const key = `${prefix}${voice}\n${text}`;
   const hit = cache.get(key);
   if (hit) return hit;
   let p = cache.pending.get(key);
@@ -293,6 +393,7 @@ async function speak(tts, text, voice, cache, signal) {
     // the next render of this song) is kept when it arrives.
     p = (async () => {
       const parts = [];
+      const phon = [];
       let sr = 0;
       for (const piece of chunks(text)) {
         const r = await tts(piece, { voice });
@@ -300,12 +401,13 @@ async function speak(tts, text, voice, cache, signal) {
         const rate = Number(r?.sampleRate || r?.sampling_rate) || 24000;
         parts.push(sr && rate !== sr ? resample(audio, rate, sr) : audio);
         sr ||= rate;
+        if (typeof r?.phonemes === 'string') phon.push(r.phonemes);
       }
       const gap = Math.round(0.08 * sr);
       const x = new Float32Array(parts.reduce((n, a) => n + a.length, 0) + gap * (parts.length - 1));
       let o = 0;
       for (const a of parts) { x.set(a, o); o += a.length + gap; }
-      const v = { x, an: analyse(x, sr), splits: new Map() };
+      const v = { x, an: analyse(x, sr), splits: new Map(), phonemes: phon.join(' ') };
       cache.set(key, v);
       return v;
     })();
@@ -320,64 +422,103 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 // The sung lead for a whole score, as one mono Float32Array at `sampleRate`
 // and `length` samples (song time 0 at index 0, like the render).
 //
-// Returns { samples, synthNotes, lines, clearLines, skipped } where
+// voices: { en, ne }: the English and the Nepali text-to-speech voice
+// (either may be missing); `tts` alone is the English voice. lang: { mode,
+// songNepali } picks the voice for each line (js/core/nepali.js).
+//
+// Returns { samples, synthNotes, lines, clearLines, skipped, sung } where
 // synthNotes is the set of lead notes the built-in voice should still sing:
-// lines not in Latin script, and lines the voice said nothing for. Throws
-// when the voice fails (the caller falls back to the built-in voice) or
-// with an AbortError when `signal` aborts.
-export async function renderClearLead(score, { tts, voice = 'female', sampleRate = 44100, length, leadIn = 0.05, signal, onProgress, cache = speechCache } = {}) {
-  if (typeof tts !== 'function') throw new Error('No voice to speak with.');
+// lines no voice here can say (skipped.script; skipped.nepali of them are
+// Nepali lines with no Nepali voice) and lines the voice said nothing for
+// (skipped.silent). sung counts the lines each voice sang, and hindi the
+// Hindi lines the Nepali voice sang. Throws when a voice fails (the caller
+// falls back to the built-in voice) or with an AbortError when `signal`
+// aborts.
+export async function renderClearLead(score, { tts, voices, lang = {}, voice = 'female', sampleRate = 44100, length, leadIn = 0.05, signal, onProgress, cache = speechCache } = {}) {
+  const have = { en: voices ? voices.en : tts, ne: voices ? voices.ne : null };
+  if (typeof have.en !== 'function' && typeof have.ne !== 'function') throw new Error('No voice to speak with.');
   if (signal?.aborted) throw abortError(signal);
+  const gender = voice === 'male' || voice === CLEAR_VOICES.male ? 'male' : 'female';
   const voiceId = CLEAR_VOICES[voice] ? voiceIdFor(voice) : voice;
-  const lines = leadLines(score, leadIn);
+  const lines = leadLines(score, leadIn, lang);
   const synthNotes = new Set();
-  const skipped = { script: 0, silent: 0 };
+  const skipped = { script: 0, silent: 0, nepali: 0 };
+  const sung = { en: 0, ne: 0 };
+  let hindi = 0;
   const sungLines = [];
   for (const l of lines) {
-    if (!l.say || !l.latin) { skipped.script++; for (const n of l.notes) synthNotes.add(n.note); continue; }
+    if (!l.speech || !l.lang || typeof have[l.lang] !== 'function') {
+      skipped.script++;
+      if (l.lang === 'ne') skipped.nepali++;
+      for (const n of l.notes) synthNotes.add(n.note);
+      continue;
+    }
     sungLines.push(l);
   }
   const total = length ?? Math.ceil(((score.seconds || 0) + leadIn + 3) * sampleRate);
-  if (!sungLines.length) return { samples: null, synthNotes, lines: lines.length, clearLines: 0, skipped };
+  const result = (samples, extra = {}) => ({ samples, synthNotes, lines: lines.length, clearLines: 0, skipped, sung, hindi, ...extra });
+  if (!sungLines.length) return result(null);
 
   // Speak every distinct line first (that is the slow part), then sing.
-  const unique = [...new Set(sungLines.map((l) => l.say))];
+  const job = (l) => (l.lang === 'ne' ? ['ne:', gender] : ['', voiceId]);
+  const keyOf = (l) => `${job(l)[0]}${job(l)[1]}\n${l.speech}`;
+  const unique = [...new Map(sungLines.map((l) => [keyOf(l), l])).values()];
   const spoken = new Map();
   for (let i = 0; i < unique.length; i++) {
-    spoken.set(unique[i], await speak(tts, unique[i], voiceId, cache, signal));
+    const l = unique[i];
+    const [prefix, id] = job(l);
+    spoken.set(keyOf(l), await speak(have[l.lang], l.speech, id, cache, signal, prefix));
     onProgress && onProgress(0.8 * ((i + 1) / unique.length));
   }
   if (signal?.aborted) throw abortError(signal);
 
+  // Lines spoken at another rate (the two voices differ) are resampled to
+  // the first one's.
   const wsr = spoken.values().next().value.an.sr;
+  const atRate = (sp) => {
+    if (sp.an.sr === wsr) return sp;
+    sp.rates ||= new Map();
+    let r = sp.rates.get(wsr);
+    if (!r) {
+      const x = resample(sp.x, sp.an.sr, wsr);
+      r = { x, an: analyse(x, wsr), splits: new Map(), phonemes: sp.phonemes };
+      sp.rates.set(wsr, r);
+    }
+    return r;
+  };
   const work = new Float32Array(Math.ceil((total / sampleRate) * wsr) + 1);
   let clearLines = 0;
   for (let i = 0; i < sungLines.length; i++) {
     const l = sungLines[i];
-    const sp = spoken.get(l.say);
+    const sp = atRate(spoken.get(keyOf(l)));
     if (!sp.x.length || sp.an.peak < 1e-5) { skipped.silent++; for (const n of l.notes) synthNotes.add(n.note); continue; }
     const count = l.notes.length;
-    let parts = sp.splits.get(count);
+    const dead = l.lang === 'ne' ? voicelessSyllables(l.notes, sp.phonemes) : null;
+    const splitKey = `${count}|${dead ? dead.map((d) => (d ? 1 : 0)).join('') : ''}`;
+    let parts = sp.splits.get(splitKey);
     if (!parts) {
-      parts = splitSyllables(sp.an, count, syllableWeights(l.notes.map((n) => n.syl))).map((seg) => syllableParts(sp.an, seg));
-      sp.splits.set(count, parts);
+      const w = syllableWeights(l.notes.map((n) => n.syl)).map((v, k) => (dead?.[k] ? 0.25 : v));
+      parts = splitSyllables(sp.an, count, w).map((seg) => syllableParts(sp.an, seg));
+      sp.splits.set(splitKey, parts);
     }
-    singLine(work, sp, l.notes, parts);
+    singLine(work, sp, l.notes, parts, dead && dead.some(Boolean) ? dead : null);
     clearLines++;
+    sung[l.lang]++;
+    if (l.hindi) hindi++;
     if (i % 4 === 3) {
       await tick();
       if (signal?.aborted) throw abortError(signal);
       onProgress && onProgress(0.8 + 0.15 * ((i + 1) / sungLines.length));
     }
   }
-  if (!clearLines) return { samples: null, synthNotes, lines: lines.length, clearLines: 0, skipped };
+  if (!clearLines) return result(null);
   const level = levelTo(work, wsr, CLEAR_LEVEL);
   const samples = wsr === sampleRate ? fit(work, total) : resample(work, wsr, sampleRate, total);
   applyFades(samples, Math.round(sampleRate * 0.002));
   onProgress && onProgress(1);
   // gain: what the render plays the samples at, so the clear lead is as loud
   // as the built-in lead would be next to the harmony and ad-lib voices.
-  return { samples, gain: level > 0 ? SYNTH_LEAD_RMS / level : 1, synthNotes, lines: lines.length, clearLines, skipped };
+  return result(samples, { gain: level > 0 ? SYNTH_LEAD_RMS / level : 1, clearLines });
 }
 
 function fit(x, n) {

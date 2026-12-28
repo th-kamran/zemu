@@ -15,7 +15,7 @@ export const title = 'Settings';
 const DEFAULTS = {
   artist: '', engine: 'studio', mp3kbps: 192, versions: 2,
   aiUrl: 'http://127.0.0.1:8765', aiToken: '', aiEnabled: false, sfxAi: false,
-  vocalStyle: 'synth', clearConsent: false, singIn: 'builtin', voiceClone: false,
+  vocalStyle: 'synth', clearConsent: false, lyricsLang: 'auto', nepaliConsent: false, singIn: 'builtin', voiceClone: false,
 };
 
 const CAPS = [
@@ -321,7 +321,7 @@ export function render(root) {
     artistIn.value = v.artist;
     engineSeg.set(v.engine); engineNote.textContent = ENGINES[v.engine]?.note || '';
     versionsSeg.set(v.versions);
-    vocalStyle.set(v.vocalStyle);
+    vocalStyle.set(v.vocalStyle, v.lyricsLang);
     mp3Sel.value = String(v.mp3kbps);
     aiSwitch.input.checked = v.aiEnabled; aiFields.classList.toggle('set-dim', !v.aiEnabled);
     urlIn.value = v.aiUrl; showUrlState();

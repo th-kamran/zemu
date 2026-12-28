@@ -6,7 +6,8 @@
 // 3. With a stand-in voice served in place of the real library (the real
 //    90 MB model can't be fetched in tests), the worker loads it, the song
 //    renders with the clear lead, progress shows, cancelling works and
-//    Devanagari lyrics keep the built-in voice. No CSP violations anywhere.
+//    Devanagari lyrics keep the built-in voice until the Nepali voice is
+//    downloaded (test/nepali-voice-browser.mjs). No CSP violations anywhere.
 import puppeteer from 'puppeteer';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -227,7 +228,7 @@ const toasts = (page) => page.evaluate(() => window.__toasts.slice());
   check(out.differs, 'stand-in voice: turning it off brings back the built-in voice');
   check(out.cancel === 'AbortError' && out.afterCancel === 'clear', 'stand-in voice: cancelling works and the next render is fine', `${out.cancel} / ${out.afterCancel}`);
   check(out.twoAtOnce.every((u) => u === 'clear'), 'stand-in voice: two renders at once, both voices', out.twoAtOnce.join(','));
-  check(out.hindi?.used === 'synth' && out.toasts.some((t) => /Latin letters/.test(t)), 'stand-in voice: Devanagari keeps the built-in voice with a toast', JSON.stringify(out.hindi));
+  check(out.hindi?.used === 'synth' && out.toasts.some((t) => /download the Nepali voice/.test(t)), 'stand-in voice: Devanagari keeps the built-in voice (Nepali voice not downloaded) with a toast', JSON.stringify(out.hindi));
   check(voiceRequests.filter((u) => u === KOKORO_URL).length === 1, 'the voice library is fetched once', String(voiceRequests.length));
   check(await page.evaluate(() => window.__csp.length === 0), 'stand-in voice: no CSP violations', JSON.stringify(await page.evaluate(() => window.__csp)));
   check(errors.length === 0, 'stand-in voice: no console errors', errors.slice(0, 3).join(' | '));

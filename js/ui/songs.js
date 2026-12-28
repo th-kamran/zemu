@@ -96,11 +96,12 @@ export function renderSong(song, { onProgress, signal } = {}, again = false) {
   }
   const style = vocalStyleOf(song);
   const vk = voiceKeyOf(song);
+  const lk = langKeyOf(style);
   const hit = cache.get(song.id);
-  if (hit && fitsStyle(hit, style, vk)) { remember(song.id, hit); onProgress && onProgress(1); return Promise.resolve(hit); }
-  // The vocal style and voice are part of the job: a render with another
-  // style or voice already running is not joined.
-  return renders.request(`${song.id}|${style}|${vk}`, async (report, jobSignal) => {
+  if (hit && fitsStyle(hit, style, vk, song.id)) { remember(song.id, hit); onProgress && onProgress(1); return Promise.resolve(hit); }
+  // The vocal style, lyrics language and voice are part of the job: a
+  // render with another one already running is not joined.
+  return renders.request(`${song.id}|${style}|${vk}|${lk}`, async (report, jobSignal) => {
     report(0.01);
     const out = song.source === 'ai' ? await decodeAiSong(song, jobSignal) : await renderEngineSong(song, report, jobSignal);
     // Nobody wants it any more: don't push a wanted song out of the cache.
@@ -134,16 +135,26 @@ async function renderEngineSong(song, report, signal) {
   }
   let leadVoice = null, used = 'synth', retry = false;
   let base = 0.03;
+  fallbackOf.delete(song.id);
   if (style === 'clear') {
     try {
-      const out = await clearLead(score, song, signal, (v) => report(0.03 + v * 0.5), voiceOpts?.base);
+      const { out, failed } = await clearLead(score, song, signal, (v) => report(0.03 + v * 0.5), voiceOpts?.base);
       if (out.samples) { leadVoice = out; used = 'clear'; }
-      if (out.skipped.script) clearNotice('script', out.clearLines ? 'Lines not in Latin letters are sung by the built-in voice, since Clear words speaks English only.' : 'Clear words speaks English lyrics in Latin letters only, so this song uses the built-in voice.');
-      else if (!out.clearLines) clearNotice('silent', 'The Clear words voice said nothing for these lyrics, so this song uses the built-in voice.');
+      // Lines sung by the built-in voice because a voice is missing are
+      // sung again once it is ready.
+      if (failed.length) fallbackOf.set(song.id, failed.map((f) => f.need));
+      for (const f of failed) clearNotice(f.code === 'ne-consent' ? 'ne-consent' : `${f.code || 'failed'}-${f.need[0]}`, clearFailText(f.error, f.need));
+      const other = out.skipped.script - out.skipped.nepali;
+      if (other > 0) clearNotice('script', getSettings().lyricsLang === 'en' && out.lines > 0
+        ? 'Lines in Devanagari or other scripts are sung by the built-in voice. Set Lyrics language to Auto or Nepali to sing Nepali lines with the Nepali voice.'
+        : 'Lines in scripts other than Latin and Devanagari are sung by the built-in voice, since Clear words sings English and Nepali.');
+      else if (!out.clearLines && !failed.length) clearNotice('silent', 'The Clear words voice said nothing for these lyrics, so this song uses the built-in voice.');
+      if (out.hindi) clearNotice('hindi', 'Hindi lines are sung with the Nepali voice, the closest one there is, so some words may sound Nepali.');
     } catch (e) {
       if (isAbortError(e) || signal?.aborted) throw abortError(signal);
-      retry = e?.code !== 'script';
-      clearNotice(e?.code || 'failed', clearFailText(e));
+      retry = e?.code !== 'script' && e?.code !== 'ne-consent';
+      if (e?.need) fallbackOf.set(song.id, e.needs || [e.need]);
+      clearNotice(e?.code === 'ne-consent' ? 'ne-consent' : e?.code || 'failed', clearFailText(e, e?.need));
     }
     base = 0.53;
   }
@@ -158,7 +169,8 @@ async function renderEngineSong(song, report, signal) {
   const spb = 60 / score.bpm;
   const lyricLines = score.lyricLines.map((l) => ({ t: LEAD_IN + l.t * spb, d: l.d * spb, text: l.text, section: l.section }));
   if (!song.duration || Math.abs(song.duration - r.duration) > 0.5) song.duration = r.duration;
-  return { mix: r.mix, stems: r.stems, sampleRate: r.sampleRate, duration: r.duration, score, lyricLines, vocal: { style, used, retry, ...(vk ? { voiceKey: vk, match } : {}) } };
+  const lk = langKeyOf(style);
+  return { mix: r.mix, stems: r.stems, sampleRate: r.sampleRate, duration: r.duration, score, lyricLines, vocal: { style, used, retry, ...(lk && lk !== 'auto' ? { lang: lk } : {}), ...(vk ? { voiceKey: vk, match } : {}) } };
 }
 
 // ---------- My voice (Voice studio) ----------
@@ -276,9 +288,16 @@ export async function cloneSongVocals(song, { onProgress, signal } = {}) {
 
 // ---------- Clear words lead vocal ----------
 // Loaded only when the setting is on, so the studio starts as fast as before.
+// Each lyric line is sung by the English voice (Kokoro) or the Nepali voice
+// (Piper), picked by Lyrics language; each voice downloads only when a song
+// first needs it.
 const RENDER_RATE = 44100;
 const LOAD_WAIT_MS = 180000; // a render waits this long for the first download
-const clearModules = () => Promise.all([import('../audio/clear-voice.js'), import('../audio/kokoro.js')]).then((m) => { kokoroMod = m[1]; return m; });
+let kokoroMod = null, nepaliMod = null;
+const clearVoiceMod = () => import('../audio/clear-voice.js');
+const kokoro = () => import('../audio/kokoro.js').then((m) => { kokoroMod = m; return m; });
+const nepali = () => import('../audio/nepali-voice.js').then((m) => { nepaliMod = m; watchNepali(m); return m; });
+const nepaliCore = () => import('../core/nepali.js');
 
 // 'clear' or 'synth' for this song as things stand now.
 export function vocalStyleOf(song) {
@@ -286,45 +305,92 @@ export function vocalStyleOf(song) {
   if (song?.source !== 'engine' || song.spec?.instrumental) return 'synth';
   return s.vocalStyle === 'clear' && s.clearConsent ? 'clear' : 'synth';
 }
+// The lyrics language a Clear words render is made for ('' for the synth).
+const langKeyOf = (style) => (style === 'clear' ? getSettings().lyricsLang || 'auto' : '');
 
-// A cached render fits when it was made for this style. One that fell back
-// to the built-in voice because the Clear words voice could not load is made
-// again once the voice is ready.
-let kokoroMod = null;
-const clearVoiceReady = () => !!kokoroMod?.isClearVoiceReady();
-function fitsStyle(hit, style, vk = '') {
+// A cached render fits when it was made for this style, language and voice.
+// One that left lines to the built-in voice because a voice could not load
+// (or the Nepali voice was not downloaded yet) is made again once that voice
+// is ready.
+const fallbackOf = new Map(); // song id -> ['en' | 'ne:female' | 'ne:male', ...]
+const voiceReady = (need) => (need === 'en' ? !!kokoroMod?.isClearVoiceReady() : !!nepaliMod?.isNepaliVoiceReady(need.slice(3)));
+function fitsStyle(hit, style, vk = '', id = '') {
   if (!hit.vocal) return style === 'synth' && !vk;
   if (hit.vocal.style !== style || (hit.vocal.voiceKey || '') !== vk) return false;
-  return !(hit.vocal.used !== style && hit.vocal.retry && clearVoiceReady());
+  if (style === 'clear' && (hit.vocal.lang || 'auto') !== langKeyOf(style)) return false;
+  return !(fallbackOf.get(id) || []).some(voiceReady);
 }
 
 async function clearLead(score, song, signal, report, voiceBase) {
-  const [cv, kk] = await clearModules();
-  const lines = cv.leadLines(score, LEAD_IN);
-  // Nothing the English voice can say: no download for it.
-  if (!lines.some((l) => l.latin && l.say)) {
-    const e = new Error('Clear words speaks English lyrics in Latin letters only, so this song uses the built-in voice.');
+  const [cv, ne] = await Promise.all([clearVoiceMod(), nepaliCore()]);
+  const s = getSettings();
+  const lang = { mode: s.lyricsLang, songNepali: ne.songSaysNepali(song.spec) };
+  const lines = cv.leadLines(score, LEAD_IN, lang);
+  const needEn = lines.some((l) => l.lang === 'en' && l.speech);
+  const needNe = lines.some((l) => l.lang === 'ne' && l.speech);
+  // Nothing either voice can say: no download.
+  if (!needEn && !needNe) {
+    const e = new Error(s.lyricsLang === 'en' && lines.some((l) => ne.hasDevanagari(l.say))
+      ? 'Lyrics language is English, so these Devanagari lyrics use the built-in voice. Set it to Auto or Nepali for the Nepali voice.'
+      : 'Clear words sings English and Nepali lyrics, so this song uses the built-in voice.');
     e.code = 'script';
     throw e;
   }
-  const watching = !kk.isClearVoiceReady();
-  const stop = watching ? kk.onClearVoiceProgress((st) => { if (!st.ready) report(0.15 * st.progress); }) : null;
-  let tts;
-  if (watching) showDownload(kk);
-  try { tts = await kk.loadClearVoice({ wait: LOAD_WAIT_MS, signal }); }
-  finally { stop && stop(); }
+  const gender = (voiceBase || song.spec.voice) === 'male' ? 'male' : 'female';
+  // Downloads share the first 15% of the progress.
+  const parts = needEn && needNe ? 2 : 1;
+  const prog = { en: 0, ne: 0 };
+  const show = () => report(0.15 * (prog.en + prog.ne) / parts);
+  const failed = [];
+  const voices = {};
+  const tasks = [];
+  if (needEn) tasks.push((async () => {
+    const kk = await kokoro();
+    const watching = !kk.isClearVoiceReady();
+    const stop = watching ? kk.onClearVoiceProgress((st) => { if (!st.ready) { prog.en = st.progress; show(); } }) : null;
+    if (watching) showDownload(kk);
+    try { voices.en = await kk.loadClearVoice({ wait: LOAD_WAIT_MS, signal }); }
+    catch (e) { if (isAbortError(e) || signal?.aborted) throw e; failed.push({ need: 'en', code: e?.code, error: e }); }
+    finally { stop && stop(); }
+  })());
+  if (needNe) tasks.push((async () => {
+    const need = `ne:${gender}`;
+    if (!s.nepaliConsent) { const e = new Error('ne-consent'); e.code = 'ne-consent'; failed.push({ need, code: 'ne-consent', error: e }); return; }
+    const nv = await nepali();
+    const watching = !nv.isNepaliVoiceReady(gender);
+    const stop = watching ? nv.onNepaliVoiceProgress((st, v) => { if (v === gender && !st.ready) { prog.ne = st.progress; show(); } }) : null;
+    if (watching) showNepaliDownload(nv, gender);
+    try { voices.ne = await nv.loadNepaliVoice(gender, { wait: LOAD_WAIT_MS, signal }); }
+    catch (e) { if (isAbortError(e) || signal?.aborted) throw e; failed.push({ need, code: e?.code, error: e }); }
+    finally { stop && stop(); }
+  })());
+  await Promise.all(tasks);
+  if (signal?.aborted) throw abortError(signal);
+  if (!voices.en && !voices.ne) {
+    // No voice at all: the whole lead is the built-in voice.
+    const f = failed.find((x) => x.code !== 'ne-consent') || failed[0];
+    const e = f.error;
+    e.need = f.need;
+    e.needs = failed.map((x) => x.need);
+    throw e;
+  }
   const length = Math.ceil((score.seconds + LEAD_IN + 3) * RENDER_RATE);
-  return cv.renderClearLead(score, { tts, voice: voiceBase || song.spec.voice, sampleRate: RENDER_RATE, length, leadIn: LEAD_IN, signal, onProgress: (v) => report(0.15 + 0.85 * v) });
+  const out = await cv.renderClearLead(score, { voices, lang, voice: voiceBase || song.spec.voice, sampleRate: RENDER_RATE, length, leadIn: LEAD_IN, signal, onProgress: (v) => report(0.15 + 0.85 * v) });
+  return { out, failed };
 }
 
-function clearFailText(e) {
+function clearFailText(e, need = 'en') {
+  const nep = String(need || '').startsWith('ne');
+  const what = nep ? 'The Nepali voice' : 'The Clear words voice';
+  const tail = nep ? 'so Nepali lines use the built-in voice' : 'so this song uses the built-in voice';
   if (e?.code === 'script') return e.message;
-  if (e?.code === 'slow') return 'The Clear words voice is still downloading, so this song uses the built-in voice for now.';
+  if (e?.code === 'ne-consent') return 'Nepali lines are sung by the built-in voice until you download the Nepali voice: press "Download the Nepali voice" under Lyrics language (Settings, or the Voice area on Create).';
+  if (e?.code === 'slow') return `${what} is still downloading, ${tail} for now.`;
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  if (offline) return 'Clear words needs a connection for its first download, so this song uses the built-in voice.';
-  if (e?.code === 'unsupported') return 'This browser can’t run the Clear words voice, so this song uses the built-in voice.';
+  if (offline) return `${what} needs a connection for its first download, ${tail}.`;
+  if (e?.code === 'unsupported') return `This browser can’t run ${what.replace(/^The /, 'the ')}, ${tail}.`;
   const why = String(e?.message || '').replace(/[.\s]+$/, '').slice(0, 120);
-  return `The Clear words voice could not load${why ? ` (${why})` : ''}, so this song uses the built-in voice.`;
+  return `${what} could not load${why ? ` (${why})` : ''}, ${tail}.`;
 }
 
 // One toast per reason at a time (two versions render one after the other).
@@ -333,7 +399,7 @@ function clearNotice(reason, text) {
   const now = Date.now();
   if (now - (noticeAt.get(reason) || 0) < 20000) return;
   noticeAt.set(reason, now);
-  try { toast(text, reason === 'script' ? '' : 'error', 9000); } catch { /* no page (tests) */ }
+  try { toast(text, reason === 'script' || reason === 'hindi' || reason === 'ne-consent' ? '' : 'error', 9000); } catch { /* no page (tests) */ }
 }
 
 let downloadToast = null;
@@ -353,15 +419,56 @@ function showDownload(kk) {
   } catch { downloadToast = null; }
 }
 
+const neToasts = new Map();
+function showNepaliDownload(nv, voice) {
+  if (neToasts.has(voice)) return;
+  try {
+    const label = `Downloading the Nepali ${voice} voice (about ${nv.nepaliDownloadMB(voice)} MB, once)…`;
+    const t = toast(label, '', 600000);
+    neToasts.set(voice, t);
+    const off = nv.onNepaliVoiceProgress((st, v) => {
+      if (v !== voice) return;
+      if (st.ready || !st.loading) {
+        off(); t.remove(); neToasts.delete(voice);
+        if (st.ready) toast('The Nepali voice is ready.', 'ok', 3000);
+        return;
+      }
+      t.textContent = `${label} ${Math.round(st.progress * 100)}%`;
+    });
+  } catch { neToasts.delete(voice); }
+}
+
+// When a Nepali voice becomes ready, songs that left Nepali lines to the
+// built-in voice are sung again on their next play.
+let watchingNepali = false;
+function watchNepali(nv) {
+  if (watchingNepali) return;
+  watchingNepali = true;
+  nv.onNepaliVoiceProgress((st, v) => {
+    if (!st.ready) return;
+    for (const [id, needs] of fallbackOf) if (needs.includes(`ne:${v}`) && cache.has(id)) cache.delete(id);
+  });
+}
+
 // Start the one-time download now (after the user agreed to it), so the
 // first song doesn't wait for all of it.
 export async function prepareClearVoice() {
-  const [, kk] = await clearModules();
+  const kk = await kokoro();
   kk.resetClearVoice();
   if (kk.isClearVoiceReady()) return true;
   showDownload(kk);
   try { await kk.loadClearVoice(); return true; }
   catch (e) { clearNotice(e?.code || 'failed', clearFailText(e).replace(/, so this song uses the built-in voice( for now)?\./, '. Songs use the built-in voice until it works.')); return false; }
+}
+
+export async function prepareNepaliVoice(voice = 'female') {
+  if (!getSettings().nepaliConsent) return false;
+  const nv = await nepali();
+  nv.resetNepaliVoice();
+  if (nv.isNepaliVoiceReady(voice)) return true;
+  showNepaliDownload(nv, voice);
+  try { await nv.loadNepaliVoice(voice); return true; }
+  catch (e) { clearNotice(`${e?.code || 'failed'}-n`, clearFailText(e, 'ne').replace(/, so Nepali lines use the built-in voice( for now)?\./, '. Nepali lines use the built-in voice until it works.')); return false; }
 }
 
 // Settle with `promise`, or reject with an AbortError as soon as `signal`

@@ -12,7 +12,7 @@ A free music studio that runs in your browser. Describe a song, or write your ow
 |---|---|---|
 | AI song generator, Simple mode (describe it) | Full: many genres incl. Nepali folk, moods, tempo/key/instrument hints from the text | ACE-Step text-to-song |
 | Custom mode (title, style, your own lyrics, tempo, key, scale, seed) | Full | ACE-Step with your lyrics |
-| Vocals | Synthesised singing that follows the lyrics (sounds synthetic, not human), or **Clear words (beta)**: your lyrics spoken by a small voice model and tuned onto the melody | Realistic AI vocals (ACE-Step) |
+| Vocals | Synthesised singing that follows the lyrics (sounds synthetic, not human), or **Clear words (beta)**: your lyrics spoken by a small voice model and tuned onto the melody, in English or **Nepali** | Realistic AI vocals (ACE-Step) |
 | Sing in my own voice (Voice studio) | Voice **matching**: the melody moves into your recorded range and the singer is tuned toward your voice | Real voice clone of your own recorded voice (Seed-VC, GPU recommended) |
 | Instrumental mode | Full | Full |
 | Two versions per click, engines Lite / Studio / Wild | Full | One version per request |
@@ -31,7 +31,16 @@ A free music studio that runs in your browser. Describe a song, or write your ow
 
 The built-in voice sings on vowels, so the words are hard to make out. Turn on **Vocal style: Clear words** (Settings, or the Voice area on the Create page) and the lead vocal sings the actual words: a small text-to-speech model ([Kokoro-82M](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX), Apache-2.0, run with [kokoro-js](https://www.npmjs.com/package/kokoro-js)) speaks each lyric line in your browser, and each syllable is then stretched to its note and moved to the note's pitch (TD-PSOLA, `js/audio/psola.js`), like auto-tune. Harmony and ad-lib voices stay the built-in synth.
 
-Honest limits: it sounds robotic and heavily auto-tuned, not like a singer; it speaks English only (lines that aren't in Latin letters, such as Hindi or Nepali in Devanagari, are sung by the built-in voice); syllables can land on the wrong note when the voice says a word with more or fewer syllables than the lyrics suggest; and the first use downloads about 90 MB once (the app asks first), which the browser then keeps. Rendering takes longer: each distinct line is spoken once (then kept), and how long that takes depends on the device. If the download fails (offline, blocked, an old browser), songs use the built-in voice and a message says why.
+Honest limits: it sounds robotic and heavily auto-tuned, not like a singer; it sings English and Nepali only (lines in other scripts are sung by the built-in voice); syllables can land on the wrong note when the voice says a word with more or fewer syllables than the lyrics suggest; and the first use downloads about 90 MB once (the app asks first), which the browser then keeps. Rendering takes longer: each distinct line is spoken once (then kept), and how long that takes depends on the device. If the download fails (offline, blocked, an old browser), songs use the built-in voice and a message says why.
+
+#### Nepali singing
+
+With Clear words on, **Lyrics language** (under Vocal style, in Settings and in the Voice area on Create) picks who sings the words: **Auto** (the default), **English** or **Nepali**.
+
+- **What to type.** Devanagari (`म तिमीलाई माया गर्छु`) or romanized Nepali (`ma timilai maya garchhu`). Romanized lines are turned into Devanagari first (`js/core/nepali.js`): common words come from a small dictionary of their usual spellings; for the rest write **aa**, **ee** (or ii) and **oo** (or uu) for the long vowels, **chh**, **kh**, **gh**, **th**, **dh**, **bh**, **ph**, **sh** for those letters, a capital **T**, **D**, **N** or **S** inside a word for ट ड ण ष (`baTo`), and **~** after a vowel for a chandrabindu (`haa~so`). A single "a" inside a word is अ, so `jahaj` comes out जहज: write `jahaaj` for जहाज. Dandas (। ॥) are pauses; numbers are left out (write them as words).
+- **Auto** sings Devanagari lines, and Latin lines that look like romanized Nepali, with the Nepali voice, and everything else with the English voice. If the style or prompt says Nepali ("Nepali folk", "lok dohori"), Latin lines are Nepali unless they are plainly English. Pick **Nepali** or **English** when Auto guesses wrong. Hindi in Devanagari is sung by the Nepali voice too (the closest one there is), with a note.
+- **The voices.** [Piper](https://github.com/rhasspy/piper) voices for Nepali from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/ne/ne_NP): the female voice is `ne_NP-google-medium` (trained on Google's OpenSLR 43 Nepali recordings, **CC BY-SA 4.0**: credit "Nepali voice trained on OpenSLR 43, © Google, CC BY-SA 4.0"), the male voice `ne_NP-chitwan-medium` (trained on the Chitwan 1.0 dataset, **CC0**). Both may be used commercially. They run in your browser with [onnxruntime-web](https://www.npmjs.com/package/onnxruntime-web) (MIT) and the espeak-ng phonemizer compiled to WebAssembly ([@diffusionstudio/piper-wasm](https://www.npmjs.com/package/@diffusionstudio/piper-wasm); espeak-ng is GPL-3.0 and runs as its own program in a worker).
+- **Download.** About 105 MB for the female voice or 95 MB for the male one (about 30 MB of that is the runtime, shared by both), each once, when a song first needs it, after you agree ("Download the Nepali voice"). It is kept in the browser's cache. If it can't load, Nepali lines are sung by the built-in voice and a message says why.
 
 ### Voice studio: sing in your own voice
 
@@ -140,6 +149,7 @@ npm run test:ui                  # end to end: create, play, every download, sha
 npm run test:a11y                # accessibility and phone layout: axe-core, tap targets, keyboard, at 360/768/1280 px
 npm run test:offline             # service worker: works offline, under /zemu/, on a hanging network, update toast
 npm run test:clear               # Clear words: asks before the download, falls back when blocked, sings with a stand-in voice
+npm run test:nepali              # Nepali singing: the real runtime with a stand-in voice, Devanagari and romanized lyrics, fallbacks
 npm run test:voice               # Voice studio with a fake microphone: consent, record, analyse, save, sing in My voice, clone via a stand-in server, delete
 python -m pytest server/tests    # local AI server (pip install -r server/requirements.txt pytest)
 ```
@@ -149,6 +159,7 @@ python -m pytest server/tests    # local AI server (pip install -r server/requir
 - ZECOMPOSER's own code has no licence file yet, so by default all rights are reserved by the repository owner.
 - `vendor/lame.min.js` is lamejs, LGPL-3.0 (see `vendor/LICENSE-lamejs.txt`).
 - Clear words loads kokoro-js (Apache-2.0) from the jsDelivr CDN and the Kokoro-82M model (Apache-2.0) from Hugging Face at run time; neither is stored in this repository.
+- Nepali singing loads onnxruntime-web 1.20.1 (MIT) and piper-phonemize (@diffusionstudio/piper-wasm 1.0.0, MIT, with espeak-ng inside, GPL-3.0) from jsDelivr, and the Piper voices `ne_NP-google-medium` (data CC BY-SA 4.0, Google, OpenSLR 43; give credit) and `ne_NP-chitwan-medium` (data CC0) from Hugging Face at run time; none of them is stored in this repository. Meta's MMS Nepali voice was not used: it is CC BY-NC 4.0 (non-commercial).
 - Music made by the built-in engine is generated from code, with no samples or recordings of other works. ZECOMPOSER claims no ownership of it. This is not legal advice.
 - Local AI models have their own licences: ACE-Step Apache-2.0, Demucs MIT, AudioLDM2 weights CC BY-NC-SA 4.0 (non-commercial), Ollama MIT plus the licence of the model you pull, Seed-VC GPL-3.0 (run as a separate program from your own copy; not part of this repository).
 

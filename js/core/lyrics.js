@@ -191,13 +191,17 @@ export function parseLyrics(text = '') {
   return out.filter((s) => s.lines.length || ['intro', 'outro', 'break', 'drop'].includes(s.type));
 }
 
+const DEV_SYLLABLE = /[\u0904-\u0939\u093D\u0950\u0958-\u0961\u0972-\u097F][\u0900-\u0903\u093A-\u093C\u093E-\u094F\u0951-\u0957\u0962\u0963]*/g;
+
 // Rough English syllable splitter: good enough to give each sung note a sound.
 export function syllables(word) {
   const w = word.toLowerCase().replace(/[^a-z\u00C0-\u024F\u0900-\u097F']/g, '');
   if (!w) return [];
   if (/[\u0900-\u097F]/.test(w)) {
-    // Devanagari: each consonant cluster + vowel sign is one syllable
-    return w.match(/[\u0900-\u097F][\u093E-\u094D\u0901-\u0903]*/g) || [w];
+    // Devanagari: each letter with the signs after it (vowel sign, halanta,
+    // nukta, nasal marks) is one syllable. Dandas (। ॥), digits and the
+    // abbreviation sign are not sung, like Latin digits and punctuation.
+    return w.match(DEV_SYLLABLE) || [];
   }
   if (w.length <= 3) return [w];
   const parts = w.match(/[^aeiouy]*[aeiouy]+(?:[^aeiouy]*$|[^aeiouy](?=[^aeiouy]))?/g);

@@ -131,7 +131,7 @@ export function render(root, args, state) {
     const voiceSeg = seg([['female', 'Female'], ['male', 'Male']], form.voice, (v) => { form.voice = v; }, { label: 'Voice' });
     voiceField = field('Voice', voiceSeg);
     voiceField.hidden = singingMine();
-    const voiceWrap = h('div', { hidden: form.instrumental, class: 'stack' }, singInRow, voiceField, vocalStyleControl({ id: 'create-vocal-style' }));
+    const voiceWrap = h('div', { hidden: form.instrumental, class: 'stack' }, singInRow, voiceField, vocalStyleControl({ id: 'create-vocal-style', voice: () => form.voice }));
     const instSwitch = switchEl('Instrumental (no vocals)', form.instrumental, (v) => { form.instrumental = v; voiceWrap.hidden = v; if (lyricsWrap) lyricsWrap.hidden = v; });
     const engineSeg = seg(Object.entries(ENGINES).map(([k, e]) => [k, e.name.replace('ZE-1 ', '')]), form.engine, (v) => { form.engine = v; setSettings({ engine: v }); engineNote.textContent = ENGINES[v].note; }, { label: 'Engine' });
     const engineNote = h('div', { class: 'hint' }, ENGINES[form.engine].note);
