@@ -5,6 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ZECOMPOSER · Free AI music studio</title>
   <meta name="description" content="Make full songs with vocals, instrumentals, lyrics, stems, lyric videos and sound effects for free, right in your browser.">
+  <link rel="canonical" href="https://th-kamran.github.io/zemu/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZECOMPOSER">
+  <meta property="og:title" content="ZECOMPOSER · Free AI music studio">
+  <meta property="og:description" content="Make full songs with vocals, lyrics, stems, lyric videos and sound effects for free, right in your browser.">
+  <meta property="og:url" content="https://th-kamran.github.io/zemu/">
+  <meta property="og:image" content="https://th-kamran.github.io/zemu/assets/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ZECOMPOSER: make your next song in seconds.">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#091741">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:* http://localhost:* https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
@@ -18,8 +29,32 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&family=Instrument+Serif:ital@1&display=swap">
+  <!-- Web fonts load without holding up the first paint: js/app.js adds the
+       stylesheet; system fonts show until they arrive. -->
+  <link rel="preload" as="style" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&family=Instrument+Serif:ital@1&display=optional">
   <link rel="stylesheet" href="css/app.css">
+  <!-- modulepreload:start -->
+  <link rel="modulepreload" href="js/app.js">
+  <link rel="modulepreload" href="js/ui/dom.js">
+  <link rel="modulepreload" href="js/ui/router.js">
+  <link rel="modulepreload" href="js/media/art.js">
+  <link rel="modulepreload" href="js/core/theory.js">
+  <link rel="modulepreload" href="js/core/rng.js">
+  <link rel="modulepreload" href="js/store/share.js">
+  <link rel="modulepreload" href="js/core/composer.js">
+  <link rel="modulepreload" href="js/core/lyrics.js">
+  <link rel="modulepreload" href="js/core/prompt.js">
+  <link rel="modulepreload" href="js/ui/songs.js">
+  <link rel="modulepreload" href="js/audio/render.js">
+  <link rel="modulepreload" href="js/audio/instruments.js">
+  <link rel="modulepreload" href="js/audio/vocals.js">
+  <link rel="modulepreload" href="js/audio/render-queue.js">
+  <link rel="modulepreload" href="js/store/settings.js">
+  <link rel="modulepreload" href="js/ui/songcard.js">
+  <link rel="modulepreload" href="js/ui/player.js">
+  <link rel="modulepreload" href="js/store/library.js">
+  <link rel="modulepreload" href="js/pwa.js">
+  <!-- modulepreload:end -->
 </head>
 <body>
   <a class="sr-only" href="#main">Skip to content</a>

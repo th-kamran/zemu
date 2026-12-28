@@ -11,13 +11,14 @@ import { describeSpec } from '../core/prompt.js';
 import { GENRES, MOODS, NOTE_NAMES } from '../core/theory.js';
 import { renderScore, STEMS, STEM_LABELS } from '../audio/render.js';
 import { createRenderQueue, abortError, isAbortError } from '../audio/render-queue.js';
-import { encodeWav } from '../export/wav.js';
-import { encodeMp3 } from '../export/mp3.js';
-import { scoreToMidi } from '../export/midi.js';
-import { makeZip } from '../export/zip.js';
-import { certificatePdf } from '../export/pdf.js';
 import { coverBlob, drawCover } from '../media/art.js';
 import { getSettings } from '../store/settings.js';
+
+// The file writers load on first download, so the studio opens faster.
+const exporters = () => Promise.all([
+  import('../export/wav.js'), import('../export/mp3.js'), import('../export/midi.js'),
+  import('../export/zip.js'), import('../export/pdf.js'),
+]).then(([wav, mp3, midi, zip, pdf]) => ({ ...wav, ...mp3, ...midi, ...zip, ...pdf }));
 import { downloadBlob, safeFileName, toast } from './dom.js';
 
 export { STEMS, STEM_LABELS, isAbortError };
@@ -172,6 +173,7 @@ function base(song) { return safeFileName(songTitle(song), 'zecomposer-song'); }
 export async function downloadAs(song, format, { onProgress } = {}) {
   const name = base(song);
   const s = getSettings();
+  const { encodeWav, encodeMp3, scoreToMidi, makeZip, certificatePdf } = await exporters();
   if (format === 'cover') { downloadBlob(await coverBlob(coverOpts(song, 1600)), `${name} - cover.png`); return; }
   if (format === 'lyrics') {
     const text = song.spec.instrumental ? `${songTitle(song)}\n\n(Instrumental)\n` : `${songTitle(song)}\n\n${String(song.spec.lyrics || '').trim()}\n`;

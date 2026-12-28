@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import { ROOT, expectedPrecache, readPrecache, writePrecache } from './update-precache.mjs';
+import { ROOT, expectedPrecache, readPrecache, writePrecache, startupModules, readPreloads, writePreloads } from './update-precache.mjs';
 
 const swSource = await readFile(join(ROOT, 'sw.js'), 'utf8');
 const indexHtml = await readFile(join(ROOT, 'index.html'), 'utf8');
+const appJs = await readFile(join(ROOT, 'js/app.js'), 'utf8');
 const manifest = JSON.parse(await readFile(join(ROOT, 'manifest.webmanifest'), 'utf8'));
 
 test('PRECACHE lists every app file (run `npm run precache` to fix)', async () => {
@@ -90,8 +91,10 @@ test('the CSP lets the page register the worker and keeps fonts working', () => 
   assert.ok(dir('script-src').includes("'self'"));
   assert.ok(dir('style-src').includes('https://fonts.googleapis.com'));
   assert.ok(dir('font-src').includes('https://fonts.gstatic.com'));
-  // The stylesheet must be a CORS request, or the worker could only see an opaque answer.
-  assert.match(indexHtml, /<link rel="stylesheet" crossorigin="anonymous" href="https:\/\/fonts\.googleapis\.com/);
+  // The stylesheet must be a CORS request, or the worker could only see an
+  // opaque answer: both the preload and the stylesheet that app.js adds.
+  assert.match(indexHtml, /<link rel="preload" as="style" crossorigin="anonymous" href="https:\/\/fonts\.googleapis\.com/);
+  assert.match(appJs, /css\.crossOrigin = 'anonymous'/);
 });
 
 test('the app registers ./sw.js with scope ./ only on secure origins', async () => {
@@ -326,4 +329,17 @@ test('works under a subpath and at a site root', async () => {
     const r = await w.fire('fetch', { request: w.request('js/pages/create.js') });
     assert.equal(r.res.status, 200, scope);
   }
+});
+
+test('index.html preloads exactly the start-up modules (run `npm run precache` to fix)', async () => {
+  const mods = await startupModules();
+  assert.ok(mods.includes('js/app.js') && mods.includes('js/core/composer.js'));
+  assert.ok(!mods.some((m) => m.startsWith('js/export/')), 'file writers load on first download, not at start');
+  assert.deepEqual(readPreloads(indexHtml), mods);
+  assert.equal(writePreloads(indexHtml, mods), indexHtml);
+});
+
+test('web fonts never block the first paint', () => {
+  assert.ok(!/<link rel="stylesheet"[^>]*fonts\.googleapis/.test(indexHtml), 'no render-blocking font stylesheet');
+  assert.ok(/<link rel="preload" as="style"[^>]*fonts\.googleapis/.test(indexHtml));
 });

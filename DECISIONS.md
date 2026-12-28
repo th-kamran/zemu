@@ -62,3 +62,7 @@ Choices made while building ZECOMPOSER, and why. Each can be revisited.
 
 ## 15. Key changes only where they suit, MIDI lyrics from the lead (Dec 18)
 **Choice:** with the Studio engine, a song that isn't arranged moves up a tone for its last chorus only in the styles where that suits them (the same list as decision 12); lo-fi, trap, ambient and other loop or drone styles stay in one key. Wild still changes key in any style. Only songs that used to change key sound different. MIDI downloads carry lyric events from the lead voice only, so karaoke players and DAWs show one clean line; ad-libs stay on their own named track without words.
+
+## 16. Production polish (Dec 28)
+**Choice:** the first screen loads faster on phones: the file writers (WAV, MP3, MIDI, ZIP, PDF) load on the first download, the start-up modules are preloaded in parallel, web fonts no longer hold up the first paint (`display=optional`, so text never jumps when they arrive) and the footer waits below the fold. Lighthouse on a simulated slow phone went from 84 to 94 for speed, with 100 for accessibility, best practices and search. Shared links now show a title, description and preview picture. A friendly 404 page and Vercel cache and security headers were added.
+**Trade-off:** on a first visit with a slow connection the page may show system fonts until the next visit.

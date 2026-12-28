@@ -4,7 +4,7 @@
 //   node test/update-precache.mjs        (npm run precache)
 // test/offline-precache.test.mjs fails when the list is out of date.
 import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join, relative, sep, dirname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -33,6 +33,40 @@ export async function expectedPrecache(root = ROOT) {
   return [...SHELL, ...await appFiles(root)];
 }
 
+// The modules js/app.js loads before the first page shows (its static
+// imports, all the way down). index.html lists them as modulepreload links
+// between two markers, so the browser fetches them in parallel instead of
+// one level at a time.
+export async function startupModules(root = ROOT, entry = 'js/app.js') {
+  const seen = new Set();
+  async function visit(file) {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const src = await readFile(join(root, file), 'utf8');
+    for (const m of src.matchAll(/^\s*import\s[^;]*?from\s+'(\.{1,2}\/[^']+)'/gm)) {
+      await visit(normalize(join(dirname(file), m[1])).split(sep).join('/'));
+    }
+  }
+  await visit(entry);
+  return [...seen];
+}
+
+const PRELOAD_RE = /([ \t]*)<!-- modulepreload:start -->[\s\S]*?<!-- modulepreload:end -->/;
+
+export function readPreloads(html) {
+  const m = PRELOAD_RE.exec(html);
+  if (!m) throw new Error('index.html: no modulepreload markers found');
+  return [...m[0].matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((x) => x[1]);
+}
+
+export function writePreloads(html, list) {
+  return html.replace(PRELOAD_RE, (all, indent) => [
+    `${indent}<!-- modulepreload:start -->`,
+    ...list.map((p) => `${indent}<link rel="modulepreload" href="${p}">`),
+    `${indent}<!-- modulepreload:end -->`,
+  ].join('\n'));
+}
+
 const LIST_RE = /const PRECACHE = (\[[\s\S]*?\]);/;
 
 export function readPrecache(swSource) {
@@ -58,4 +92,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const added = list.filter((p) => !before.includes(p)), removed = before.filter((p) => !list.includes(p));
     console.log(`sw.js PRECACHE updated: ${list.length} files${added.length ? `, added ${added.join(', ')}` : ''}${removed.length ? `, removed ${removed.join(', ')}` : ''}.`);
   }
+  const htmlPath = join(ROOT, 'index.html');
+  const html = await readFile(htmlPath, 'utf8');
+  const mods = await startupModules();
+  const nextHtml = writePreloads(html, mods);
+  if (nextHtml === html) console.log(`index.html modulepreload is up to date (${mods.length} modules).`);
+  else { await writeFile(htmlPath, nextHtml); console.log(`index.html modulepreload updated: ${mods.length} modules.`); }
 }

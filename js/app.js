@@ -12,6 +12,19 @@ import { saveSong } from './store/library.js';
 import * as player from './ui/player.js';
 import { initPwa } from './pwa.js';
 
+// Web fonts: index.html preloads the stylesheet; using it from here keeps it
+// from holding up the first paint.
+{
+  const pre = document.querySelector('link[rel="preload"][as="style"]');
+  if (pre && !document.querySelector(`link[rel="stylesheet"][href="${pre.href}"]`)) {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.crossOrigin = 'anonymous';
+    css.href = pre.href;
+    document.head.append(css);
+  }
+}
+
 const PAGES = {
   create: () => import('./pages/create.js'),
   lyrics: () => import('./pages/lyrics.js'),

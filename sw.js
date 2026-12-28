@@ -32,6 +32,7 @@ const PRECACHE = [
   "assets/icon-512.png",
   "assets/icon-maskable-512.png",
   "assets/icon.svg",
+  "assets/og-image.jpg",
   "css/app.css",
   "js/ai/local.js",
   "js/app.js",

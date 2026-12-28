@@ -126,7 +126,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav .btn { flex: none; }
 
 /* ---------- layout ---------- */
-main { width: min(1180px, calc(100% - 24px)); margin: 28px auto 0; }
+main { width: min(1180px, calc(100% - 24px)); margin: 28px auto 0; min-height: 100vh; /* keeps the footer below the fold while a page loads, so nothing jumps */ }
 .page { animation: rise 0.35s ease both; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .eyebrow {
