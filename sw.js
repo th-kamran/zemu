@@ -36,7 +36,11 @@ const PRECACHE = [
   "css/app.css",
   "js/ai/local.js",
   "js/app.js",
+  "js/audio/clear-voice.js",
   "js/audio/instruments.js",
+  "js/audio/kokoro-worker.js",
+  "js/audio/kokoro.js",
+  "js/audio/psola.js",
   "js/audio/render-queue.js",
   "js/audio/render.js",
   "js/audio/separate-worker.js",
@@ -73,6 +77,7 @@ const PRECACHE = [
   "js/ui/router.js",
   "js/ui/songcard.js",
   "js/ui/songs.js",
+  "js/ui/vocal-style.js",
   "vendor/LICENSE-lamejs.txt",
   "vendor/lame.min.js"
 ];

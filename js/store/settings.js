@@ -9,6 +9,11 @@ const DEFAULTS = {
   aiToken: '',
   aiEnabled: false,
   sfxAi: false,
+  // Lead vocal: 'synth' (the built-in formant voice) or 'clear' (Clear
+  // words: a text-to-speech voice tuned onto the melody). 'clear' needs
+  // clearConsent, given when the user agrees to its one-time download.
+  vocalStyle: 'synth',
+  clearConsent: false,
 };
 
 let cache = null;
@@ -20,6 +25,7 @@ export function getSettings() {
   for (const k of Object.keys(DEFAULTS)) if (typeof saved[k] === typeof DEFAULTS[k]) cache[k] = saved[k];
   cache.versions = Math.min(2, Math.max(1, cache.versions | 0));
   cache.mp3kbps = [128, 192, 256, 320].includes(cache.mp3kbps) ? cache.mp3kbps : 192;
+  if (cache.vocalStyle !== 'clear') cache.vocalStyle = 'synth';
   return cache;
 }
 export function setSettings(patch) {

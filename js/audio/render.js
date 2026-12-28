@@ -29,7 +29,13 @@ function impulse(ctx, seconds, decay, seed) {
 // resumed, so it runs to its end on silence in a fraction of a second and is
 // freed. A context left suspended for good is never garbage collected in
 // Chrome: it would keep its whole output buffer (up to ~1 GB) alive.
-export async function renderScore(score, { sampleRate = 44100, onProgress, signal } = {}) {
+//
+// leadVoice (optional): { samples, gain, synthNotes } from js/audio/clear-voice.js.
+// The lead vocal then plays those samples (mono, song time 0 at index 0)
+// through the lead track's own gain, pan and the vocals bus effects, and
+// the built-in voice sings only the lead notes in synthNotes. Harmony and
+// ad-lib voices are sung as always. Without it nothing changes.
+export async function renderScore(score, { sampleRate = 44100, onProgress, signal, leadVoice = null } = {}) {
   if (signal?.aborted) throw abortError(signal);
   const spec = score.spec;
   const g = score.genre || {};
@@ -87,12 +93,27 @@ export async function renderScore(score, { sampleRate = 44100, onProgress, signa
   // add notes just in time: the render pauses every WINDOW seconds and the
   // next stretch of notes is created then. This keeps rendering fast.
   const events = [];
+  const clear = leadVoice?.samples?.length ? leadVoice : null;
   for (const tr of score.tracks) {
     const pan = ctx.createStereoPanner();
     pan.pan.value = tr.pan || 0;
     const tg = kit.gain(tr.gain ?? 1);
     tg.connect(pan).connect(buses[tr.stem] || buses.melody);
-    for (const n of tr.notes) events.push({ tr, tg, n, t: LEAD_IN + n.t * secPerBeat });
+    const isLead = clear && tr.inst === 'voice' && !tr.harmony && !tr.adlib;
+    if (isLead) {
+      const len = Math.min(clear.samples.length, ctx.length);
+      const buf = ctx.createBuffer(1, len, sampleRate);
+      buf.getChannelData(0).set(clear.samples.subarray(0, len));
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const lg = kit.gain(Number.isFinite(clear.gain) && clear.gain > 0 ? Math.min(clear.gain, 40) : 1);
+      src.connect(lg).connect(tg);
+      src.start(0);
+    }
+    for (const n of tr.notes) {
+      if (isLead && !clear.synthNotes?.has(n)) continue;
+      events.push({ tr, tg, n, t: LEAD_IN + n.t * secPerBeat });
+    }
   }
   events.sort((a, b) => a.t - b.t);
   const WINDOW = 1.5;

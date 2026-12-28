@@ -88,9 +88,12 @@ export function forget(id) { cache.delete(id); }
 // is cancelled once no caller is waiting for it any more. Callers without a
 // signal (downloads) are never cancelled.
 export function renderSong(song, { onProgress, signal } = {}) {
+  const style = vocalStyleOf(song);
   const hit = cache.get(song.id);
-  if (hit) { remember(song.id, hit); onProgress && onProgress(1); return Promise.resolve(hit); }
-  return renders.request(song.id, async (report, jobSignal) => {
+  if (hit && fitsStyle(hit, style)) { remember(song.id, hit); onProgress && onProgress(1); return Promise.resolve(hit); }
+  // The vocal style is part of the job: a render with the other style
+  // already running is not joined.
+  return renders.request(`${song.id}|${style}`, async (report, jobSignal) => {
     report(0.01);
     const out = song.source === 'ai' ? await decodeAiSong(song, jobSignal) : await renderEngineSong(song, report, jobSignal);
     // Nobody wants it any more: don't push a wanted song out of the cache.
@@ -104,11 +107,117 @@ export function renderSong(song, { onProgress, signal } = {}) {
 async function renderEngineSong(song, report, signal) {
   const score = compose(song.spec);
   report(0.03);
-  const r = await renderScore(score, { signal, onProgress: (v) => report(0.03 + v * 0.95) });
+  const style = vocalStyleOf(song);
+  let leadVoice = null, used = 'synth', retry = false;
+  let base = 0.03;
+  if (style === 'clear') {
+    try {
+      const out = await clearLead(score, song, signal, (v) => report(0.03 + v * 0.5));
+      if (out.samples) { leadVoice = out; used = 'clear'; }
+      if (out.skipped.script) clearNotice('script', out.clearLines ? 'Lines not in Latin letters are sung by the built-in voice, since Clear words speaks English only.' : 'Clear words speaks English lyrics in Latin letters only, so this song uses the built-in voice.');
+      else if (!out.clearLines) clearNotice('silent', 'The Clear words voice said nothing for these lyrics, so this song uses the built-in voice.');
+    } catch (e) {
+      if (isAbortError(e) || signal?.aborted) throw abortError(signal);
+      retry = e?.code !== 'script';
+      clearNotice(e?.code || 'failed', clearFailText(e));
+    }
+    base = 0.53;
+  }
+  const r = await renderScore(score, { signal, leadVoice, onProgress: (v) => report(base + v * (0.98 - base)) });
   const spb = 60 / score.bpm;
   const lyricLines = score.lyricLines.map((l) => ({ t: LEAD_IN + l.t * spb, d: l.d * spb, text: l.text, section: l.section }));
   if (!song.duration || Math.abs(song.duration - r.duration) > 0.5) song.duration = r.duration;
-  return { mix: r.mix, stems: r.stems, sampleRate: r.sampleRate, duration: r.duration, score, lyricLines };
+  return { mix: r.mix, stems: r.stems, sampleRate: r.sampleRate, duration: r.duration, score, lyricLines, vocal: { style, used, retry } };
+}
+
+// ---------- Clear words lead vocal ----------
+// Loaded only when the setting is on, so the studio starts as fast as before.
+const RENDER_RATE = 44100;
+const LOAD_WAIT_MS = 180000; // a render waits this long for the first download
+const clearModules = () => Promise.all([import('../audio/clear-voice.js'), import('../audio/kokoro.js')]).then((m) => { kokoroMod = m[1]; return m; });
+
+// 'clear' or 'synth' for this song as things stand now.
+export function vocalStyleOf(song) {
+  const s = getSettings();
+  if (song?.source !== 'engine' || song.spec?.instrumental) return 'synth';
+  return s.vocalStyle === 'clear' && s.clearConsent ? 'clear' : 'synth';
+}
+
+// A cached render fits when it was made for this style. One that fell back
+// to the built-in voice because the Clear words voice could not load is made
+// again once the voice is ready.
+let kokoroMod = null;
+const clearVoiceReady = () => !!kokoroMod?.isClearVoiceReady();
+function fitsStyle(hit, style) {
+  if (!hit.vocal) return style === 'synth';
+  if (hit.vocal.style !== style) return false;
+  return !(hit.vocal.used !== style && hit.vocal.retry && clearVoiceReady());
+}
+
+async function clearLead(score, song, signal, report) {
+  const [cv, kk] = await clearModules();
+  const lines = cv.leadLines(score, LEAD_IN);
+  // Nothing the English voice can say: no download for it.
+  if (!lines.some((l) => l.latin && l.say)) {
+    const e = new Error('Clear words speaks English lyrics in Latin letters only, so this song uses the built-in voice.');
+    e.code = 'script';
+    throw e;
+  }
+  const watching = !kk.isClearVoiceReady();
+  const stop = watching ? kk.onClearVoiceProgress((st) => { if (!st.ready) report(0.15 * st.progress); }) : null;
+  let tts;
+  if (watching) showDownload(kk);
+  try { tts = await kk.loadClearVoice({ wait: LOAD_WAIT_MS, signal }); }
+  finally { stop && stop(); }
+  const length = Math.ceil((score.seconds + LEAD_IN + 3) * RENDER_RATE);
+  return cv.renderClearLead(score, { tts, voice: song.spec.voice, sampleRate: RENDER_RATE, length, leadIn: LEAD_IN, signal, onProgress: (v) => report(0.15 + 0.85 * v) });
+}
+
+function clearFailText(e) {
+  if (e?.code === 'script') return e.message;
+  if (e?.code === 'slow') return 'The Clear words voice is still downloading, so this song uses the built-in voice for now.';
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offline) return 'Clear words needs a connection for its first download, so this song uses the built-in voice.';
+  if (e?.code === 'unsupported') return 'This browser can’t run the Clear words voice, so this song uses the built-in voice.';
+  const why = String(e?.message || '').replace(/[.\s]+$/, '').slice(0, 120);
+  return `The Clear words voice could not load${why ? ` (${why})` : ''}, so this song uses the built-in voice.`;
+}
+
+// One toast per reason at a time (two versions render one after the other).
+const noticeAt = new Map();
+function clearNotice(reason, text) {
+  const now = Date.now();
+  if (now - (noticeAt.get(reason) || 0) < 20000) return;
+  noticeAt.set(reason, now);
+  try { toast(text, reason === 'script' ? '' : 'error', 9000); } catch { /* no page (tests) */ }
+}
+
+let downloadToast = null;
+function showDownload(kk) {
+  if (downloadToast) return;
+  try {
+    const t = toast('Downloading the Clear words voice (about 90 MB, once)…', '', 600000);
+    downloadToast = t;
+    const off = kk.onClearVoiceProgress((st) => {
+      if (st.ready || !st.loading) {
+        off(); t.remove(); downloadToast = null;
+        if (st.ready) toast('The Clear words voice is ready.', 'ok', 3000);
+        return;
+      }
+      t.textContent = `Downloading the Clear words voice (about 90 MB, once)… ${Math.round(st.progress * 100)}%`;
+    });
+  } catch { downloadToast = null; }
+}
+
+// Start the one-time download now (after the user agreed to it), so the
+// first song doesn't wait for all of it.
+export async function prepareClearVoice() {
+  const [, kk] = await clearModules();
+  kk.resetClearVoice();
+  if (kk.isClearVoiceReady()) return true;
+  showDownload(kk);
+  try { await kk.loadClearVoice(); return true; }
+  catch (e) { clearNotice(e?.code || 'failed', clearFailText(e).replace(/, so this song uses the built-in voice( for now)?\./, '. Songs use the built-in voice until it works.')); return false; }
 }
 
 // Settle with `promise`, or reject with an AbortError as soon as `signal`

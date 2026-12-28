@@ -87,3 +87,15 @@ test('decoding a local-AI song stops waiting when it is cancelled, and frees the
     globalThis.AudioContext = saved;
   }
 });
+
+test('lyrics typed or pasted in the Simple box are recognised as lyrics', async () => {
+  const { looksLikeLyrics } = await import('../js/core/prompt.js');
+  assert.equal(looksLikeLyrics('A happy pop song about summer road trips'), false);
+  assert.equal(looksLikeLyrics('Chill lo-fi beat, 80 bpm, rainy evening, piano'), false);
+  assert.equal(looksLikeLyrics('[Verse]\nHello'), true);
+  assert.equal(looksLikeLyrics('(Chorus)\nsing it'), true);
+  assert.equal(looksLikeLyrics('line one here\nline two here\nline three here'), true);
+  assert.equal(looksLikeLyrics('I walk along the river at night\nand the city lights call my name'), true);
+  assert.equal(looksLikeLyrics('sad song\nslow'), false);
+  assert.equal(looksLikeLyrics('मेरो गीत\nपहाडको माथि\nघाम झुल्कियो'), true);
+});

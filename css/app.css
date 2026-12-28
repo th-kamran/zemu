@@ -575,6 +575,7 @@ pre.code { background: var(--navy); color: #e6ecff; padding: 14px 16px; border-r
 .set-body { margin-top: 18px; }
 .set-body.stack > * + * { margin-top: 16px; }
 .set-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--ink-2); }
+.panel .vs-label { color: #c7d2f5; }
 .set-inline { display: flex; gap: 8px; align-items: center; }
 .set-inline .input { flex: 1; min-width: 0; }
 .set-dim { opacity: 0.6; }

@@ -15,6 +15,7 @@
     "test:ui": "node test/ui-smoke.mjs",
     "test:a11y": "node test/a11y-audit.mjs",
     "test:offline": "node test/offline.mjs",
+    "test:clear": "node test/clear-voice-browser.mjs",
     "precache": "node test/update-precache.mjs"
   },
   "devDependencies": {

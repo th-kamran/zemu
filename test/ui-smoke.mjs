@@ -149,6 +149,28 @@ await page.waitForFunction(() => !document.querySelector('.song.pending') && !do
 const injected = await page.evaluate(() => !!document.querySelector('.song img, .song script'));
 check(!injected, 'titles and lyrics stay plain text');
 
+// Simple mode: lyrics pasted into the description are sung as written.
+await page.goto(base + '/index.html#/create');
+await page.waitForSelector('.studio');
+await clickText('.seg button', 'Simple');
+await page.waitForSelector('textarea[aria-label="Describe your song"]');
+await page.evaluate(() => {
+  const ta = document.querySelector('textarea[aria-label="Describe your song"]');
+  const dt = new DataTransfer();
+  dt.setData('text/plain', '[Verse]\nRiver lights are calling me home\nEvery mile I walk alone\n\n[Chorus]\nSing it out across the sky');
+  ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+});
+const moved = await page.$eval('textarea[aria-label="Your lyrics (optional)"]', (e) => e.value);
+check(/River lights are calling me home/.test(moved), 'Simple mode: pasted lyrics go to the lyrics box');
+await clickText('button.create-btn', 'Create');
+await page.waitForFunction(() => !document.querySelector('.song.pending') && !document.querySelector('.create-btn[disabled]'), { timeout: 180000 });
+const sung = await page.evaluate(async () => {
+  const { listSongs } = await import('/js/store/library.js');
+  const s = (await listSongs()).sort((a, b) => b.createdAt - a.createdAt)[0];
+  return s.spec.lyrics || '';
+});
+check(/River lights are calling me home/.test(sung) && /Sing it out across the sky/.test(sung), 'Simple mode: the song sings the pasted lyrics', sung.slice(0, 80));
+
 // Playing song A, then quickly song B, gives up on A's render.
 const [idA, idB] = await page.evaluate(async () => {
   const { makeSong } = await import('/js/ui/songs.js');

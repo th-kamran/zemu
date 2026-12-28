@@ -119,3 +119,15 @@ export function describeSpec(spec) {
   const m = MOODS[spec.mood]?.name || '';
   return [m, g, `${spec.bpm} BPM`, `${NOTE_NAMES[spec.key]} ${spec.scale}`].filter(Boolean).join(' · ');
 }
+
+// True when text reads as song lyrics rather than a description: it has a
+// section tag like [Verse] or (Chorus), or three or more lines, or two lines
+// with enough words to sing. Used so lyrics pasted or typed into the Simple
+// description box are sung instead of being treated as a topic.
+export function looksLikeLyrics(raw = '') {
+  const text = String(raw);
+  if (/^\s*[\[(]\s*(verse|chorus|hook|bridge|pre-?chorus|intro|outro|refrain)\b[^\])]*[\])]\s*$/im.test(text)) return true;
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length >= 3) return true;
+  return lines.length === 2 && text.trim().split(/\s+/).length >= 8;
+}

@@ -5,7 +5,7 @@
 import { h, icon, mount, seg, switchEl, field, chip, toast } from '../ui/dom.js';
 import { GENRES, MOODS, NOTE_NAMES, SCALES } from '../core/theory.js';
 import { ENGINES, MAX_SONG_SECONDS } from '../core/composer.js';
-import { parsePrompt, titleCase } from '../core/prompt.js';
+import { parsePrompt, titleCase, looksLikeLyrics } from '../core/prompt.js';
 import { writeLyrics, parseLyrics } from '../core/lyrics.js';
 import { randomSeed } from '../core/rng.js';
 import { makeSong, renderSong, isAbortError } from '../ui/songs.js';
@@ -14,6 +14,7 @@ import * as player from '../ui/player.js';
 import { listSongs, saveSong, wasDeleted, newId, onChange as onLibraryChange } from '../store/library.js';
 import { getSettings, setSettings } from '../store/settings.js';
 import { LocalAI } from '../ai/local.js';
+import { vocalStyleControl } from '../ui/vocal-style.js';
 
 export const title = 'Create';
 
@@ -72,7 +73,7 @@ export function render(root, args, state) {
   function drawPanel() {
     modeSeg.set(form.mode);
     const voiceSeg = seg([['female', 'Female'], ['male', 'Male']], form.voice, (v) => { form.voice = v; }, { label: 'Voice' });
-    const voiceWrap = h('div', { hidden: form.instrumental }, field('Voice', voiceSeg));
+    const voiceWrap = h('div', { hidden: form.instrumental, class: 'stack' }, field('Voice', voiceSeg), vocalStyleControl({ id: 'create-vocal-style' }));
     const instSwitch = switchEl('Instrumental (no vocals)', form.instrumental, (v) => { form.instrumental = v; voiceWrap.hidden = v; if (lyricsWrap) lyricsWrap.hidden = v; });
     const engineSeg = seg(Object.entries(ENGINES).map(([k, e]) => [k, e.name.replace('ZE-1 ', '')]), form.engine, (v) => { form.engine = v; setSettings({ engine: v }); engineNote.textContent = ENGINES[v].note; }, { label: 'Engine' });
     const engineNote = h('div', { class: 'hint' }, ENGINES[form.engine].note);
@@ -83,11 +84,29 @@ export function render(root, args, state) {
       const counter = h('div', { class: 'counter' }, `${form.prompt.length}/${MAX_PROMPT}`);
       ta.addEventListener('input', () => { form.prompt = ta.value.slice(0, MAX_PROMPT); counter.textContent = `${form.prompt.length}/${MAX_PROMPT}`; });
       ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) create(); });
+      // Your own lyrics, sung as written. Lyrics pasted into the description
+      // box land here instead, so they are never cut to the description's
+      // length or mistaken for a topic.
+      const sLyr = h('textarea', { class: 'input', rows: 5, maxlength: MAX_LYRICS, placeholder: '[Verse]\nYour lines here…\n\n[Chorus]\nThe hook…', 'aria-label': 'Your lyrics (optional)', value: form.lyrics });
+      const sLc = h('div', { class: 'counter' }, `${form.lyrics.length}/${MAX_LYRICS}`);
+      const setLyrics = (text) => { form.lyrics = String(text).slice(0, MAX_LYRICS); sLyr.value = form.lyrics; sLc.textContent = `${form.lyrics.length}/${MAX_LYRICS}`; };
+      sLyr.addEventListener('input', () => setLyrics(sLyr.value));
+      ta.addEventListener('paste', (e) => {
+        const text = e.clipboardData && e.clipboardData.getData('text/plain');
+        if (!text || form.instrumental || !looksLikeLyrics(text)) return;
+        e.preventDefault();
+        setLyrics(form.lyrics.trim() ? `${form.lyrics.trim()}\n\n${text.trim()}` : text.trim());
+        toast('Those look like lyrics, so they went in the lyrics box and will be sung as written.');
+        sLyr.focus();
+      });
+      lyricsWrap = h('div', { hidden: form.instrumental },
+        h('label', { class: 'field' }, h('span', {}, 'Your lyrics (optional)'), sLyr), sLc,
+        h('div', { class: 'hint' }, 'Leave empty and lyrics are written for you from the description.'));
       mount(panelBody,
         h('div', {}, h('label', { class: 'field' }, h('span', {}, 'Describe your song'), ta), counter),
         h('div', {}, h('div', { class: 'small muted', style: { marginBottom: '8px' } }, 'Ideas'), h('div', { class: 'chips' },
           IDEAS.slice(0, 6).map((idea) => chip(idea.split(',')[0], false, () => { ta.value = form.prompt = idea; counter.textContent = `${idea.length}/${MAX_PROMPT}`; ta.focus(); })))),
-        instSwitch, voiceWrap,
+        instSwitch, lyricsWrap, voiceWrap,
         field('Engine', engineSeg), engineNote, aiRow);
     } else {
       const titleIn = h('input', { class: 'input', maxlength: 120, placeholder: 'Leave empty for an automatic title', value: form.title, onInput: (e) => { form.title = e.target.value; } });
@@ -152,10 +171,16 @@ export function render(root, args, state) {
     const seed0 = form.seed ? (parseInt(form.seed, 10) >>> 0) : randomSeed();
     let spec;
     if (form.mode === 'simple') {
-      const text = form.prompt.trim();
-      if (!text) throw new Error('Describe your song first, or pick an idea.');
-      const p = parsePrompt(text);
-      spec = { ...p, style: text.slice(0, 300), engine: form.engine, instrumental: form.instrumental || !!p.instrumental, voice: p.voice || form.voice };
+      let text = form.prompt.trim();
+      let lyrics = form.lyrics.trim();
+      // Lyrics typed straight into the description are sung, not used as a topic.
+      if (!lyrics && looksLikeLyrics(text)) { lyrics = text; text = ''; }
+      if (!text && !lyrics) throw new Error('Describe your song first, or pick an idea.');
+      const p = parsePrompt(text || lyrics.split('\n').slice(0, 4).join(' '));
+      const instrumental = form.instrumental || !!p.instrumental;
+      if (!instrumental && lyrics && !parseLyrics(lyrics).some((x) => x.lines.length)) throw new Error('The lyrics have no lines to sing.');
+      spec = { ...p, style: (text || '').slice(0, 300) || undefined, engine: form.engine, instrumental, voice: p.voice || form.voice };
+      if (!instrumental && lyrics) spec.lyrics = lyrics;
       if (!spec.mood) delete spec.mood;
       if (!spec.genre) delete spec.genre;
     } else {

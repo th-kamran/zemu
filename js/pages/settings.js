@@ -5,6 +5,7 @@ import { h, icon, mount, toast, seg, switchEl, field, confirmDialog } from '../u
 import { getSettings, setSettings } from '../store/settings.js';
 import { LocalAI } from '../ai/local.js';
 import { ENGINES } from '../core/composer.js';
+import { vocalStyleControl } from '../ui/vocal-style.js';
 import { listSongs } from '../store/library.js';
 import { onPwa, promptInstall, checkForUpdate, applyUpdate, workerVersion, installSteps, offlineFacts } from '../pwa.js';
 
@@ -14,6 +15,7 @@ export const title = 'Settings';
 const DEFAULTS = {
   artist: '', engine: 'studio', mp3kbps: 192, versions: 2,
   aiUrl: 'http://127.0.0.1:8765', aiToken: '', aiEnabled: false, sfxAi: false,
+  vocalStyle: 'synth', clearConsent: false,
 };
 
 const CAPS = [
@@ -77,6 +79,8 @@ export function render(root) {
   const engineSeg = seg(Object.entries(ENGINES).map(([k, e]) => [k, e.name.replace('ZE-1 ', '')]), s.engine,
     (v) => { engineNote.textContent = ENGINES[v].note; save({ engine: v }); }, { label: 'Default engine' });
 
+  const vocalStyle = vocalStyleControl({ id: 'set-vocal-style', onChange: () => saved() });
+
   const versionsSeg = seg([[1, '1 song'], [2, '2 versions']], s.versions, (v) => save({ versions: v }), { label: 'Versions per click' });
 
   const mp3Sel = h('select', { class: 'input', id: 'set-mp3', onChange: () => save({ mp3kbps: +mp3Sel.value }) },
@@ -91,6 +95,7 @@ export function render(root) {
     h('div', { class: 'stack set-body' },
       field('Artist name', artistIn, 'Shown on cover art and certificates of creation. Up to 80 characters.'),
       h('div', { role: 'group', 'aria-labelledby': 'set-engine-l' }, groupLabel('Default engine', 'set-engine-l'), engineSeg, engineNote),
+      vocalStyle,
       h('div', { role: 'group', 'aria-labelledby': 'set-versions-l' }, groupLabel('Songs per click', 'set-versions-l'), versionsSeg,
         h('div', { class: 'hint' }, 'Two versions let you pick the one you like.')),
       field('MP3 quality', mp3Sel)));
@@ -315,6 +320,7 @@ export function render(root) {
     artistIn.value = v.artist;
     engineSeg.set(v.engine); engineNote.textContent = ENGINES[v.engine]?.note || '';
     versionsSeg.set(v.versions);
+    vocalStyle.set(v.vocalStyle);
     mp3Sel.value = String(v.mp3kbps);
     aiSwitch.input.checked = v.aiEnabled; aiFields.classList.toggle('set-dim', !v.aiEnabled);
     urlIn.value = v.aiUrl; showUrlState();
