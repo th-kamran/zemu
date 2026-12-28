@@ -110,7 +110,7 @@ const val = (v) => (v == null || v === '' || (typeof v === 'number' && !Number.i
 
 export function certificatePdf(info) {
   if (!info || typeof info !== 'object') throw new Error('certificatePdf: expected an object with song details');
-  const { title, artist, createdAt, genre, bpm, key, durationSec, seed, engine, songId } = info;
+  const { title, artist, createdAt, genre, bpm, key, durationSec, seed, engine, songId, voice } = info;
   const songTitle = clean(title).trim() || 'Untitled';
   const creator = clean(artist).trim() || 'ZECOMPOSER user';
   const date = fmtDate(createdAt);
@@ -160,6 +160,8 @@ export function certificatePdf(info) {
     ['Seed', val(seed)],
     ['Fingerprint ID', val(songId)],
   ];
+  // Songs sung in the creator's own voice (Voice studio) say so.
+  if (typeof voice === 'string' && clean(voice).trim()) rows.splice(5, 0, ['Voice', clean(voice).trim().slice(0, 160)]);
   const labelX = 110, valueX = 230, valueW = PAGE_W - 110 - valueX;
   text('SETTINGS', labelX, y, 9, true, ORANGE);
   y -= 8;
@@ -178,6 +180,8 @@ export function certificatePdf(info) {
     "This music was generated procedurally in the creator's own web browser by ZECOMPOSER, using no samples or recordings from other works.",
     'ZECOMPOSER claims no ownership of this music. The creator may use it, including commercially, subject to the laws that apply to them. This is a record of creation, not a legal opinion or a registration.',
   ];
+  const vrow = rows.find(([k]) => k === 'Voice');
+  if (vrow) statements.splice(1, 0, 'The singing voice is based on a recording the creator made of their own voice, with their consent, kept on their own device.' + (/^cloned/i.test(vrow[1]) ? " The vocals were converted to that voice by an AI model on the creator's own computer." : ''));
   const paraW = PAGE_W - 2 * 110;
   for (const p of statements) {
     for (const l of wrap(p, 10.5, false, paraW)) { text(l, 110, y, 10.5, false, INK); y -= 15; }

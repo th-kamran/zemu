@@ -15,7 +15,7 @@ export const title = 'Settings';
 const DEFAULTS = {
   artist: '', engine: 'studio', mp3kbps: 192, versions: 2,
   aiUrl: 'http://127.0.0.1:8765', aiToken: '', aiEnabled: false, sfxAi: false,
-  vocalStyle: 'synth', clearConsent: false,
+  vocalStyle: 'synth', clearConsent: false, singIn: 'builtin', voiceClone: false,
 };
 
 const CAPS = [
@@ -24,6 +24,7 @@ const CAPS = [
   ['separate', 'Stems and vocal remover', 'Demucs'],
   ['lyrics', 'AI lyrics', 'Ollama'],
   ['sfx', 'AI sound effects', 'AudioLDM 2'],
+  ['voice', 'Sing in my own voice (real clone)', 'Seed-VC'],
 ];
 
 const cleanText = (s, n) => String(s || '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, n);

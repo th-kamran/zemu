@@ -14,6 +14,11 @@ const DEFAULTS = {
   // clearConsent, given when the user agrees to its one-time download.
   vocalStyle: 'synth',
   clearConsent: false,
+  // Voice studio: 'builtin' or 'mine' (sing in the user's own matched voice,
+  // used only while a voice profile exists), and whether to also ask the
+  // local AI server for a real clone.
+  singIn: 'builtin',
+  voiceClone: false,
 };
 
 let cache = null;
@@ -26,6 +31,7 @@ export function getSettings() {
   cache.versions = Math.min(2, Math.max(1, cache.versions | 0));
   cache.mp3kbps = [128, 192, 256, 320].includes(cache.mp3kbps) ? cache.mp3kbps : 192;
   if (cache.vocalStyle !== 'clear') cache.vocalStyle = 'synth';
+  if (cache.singIn !== 'mine') cache.singIn = 'builtin';
   return cache;
 }
 export function setSettings(patch) {

@@ -44,6 +44,11 @@ class Settings:
     max_queue: int = 20
     max_separate_bytes: int = 200 * MB
     max_extend_bytes: int = 50 * MB
+    # Voice conversion: a vocals stem (up to 10 minutes) plus a 1-30 s take.
+    max_voice_bytes: int = 160 * MB
+    max_voice_seconds: float = 605.0
+    max_reference_seconds: float = 31.0
+    seedvc_timeout: int = 1800
     max_json_bytes: int = 64 * 1024
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.2"
@@ -66,4 +71,5 @@ class Settings:
         s.ollama_model = os.environ.get("OLLAMA_MODEL", s.ollama_model).strip() or s.ollama_model
         s.ollama_timeout = float(_int_env("OLLAMA_TIMEOUT", int(s.ollama_timeout)))
         s.demucs_timeout = max(60, _int_env("DEMUCS_TIMEOUT", s.demucs_timeout))
+        s.seedvc_timeout = max(60, _int_env("SEEDVC_TIMEOUT", s.seedvc_timeout))
         return s

@@ -13,6 +13,7 @@ A free music studio that runs in your browser. Describe a song, or write your ow
 | AI song generator, Simple mode (describe it) | Full: many genres incl. Nepali folk, moods, tempo/key/instrument hints from the text | ACE-Step text-to-song |
 | Custom mode (title, style, your own lyrics, tempo, key, scale, seed) | Full | ACE-Step with your lyrics |
 | Vocals | Synthesised singing that follows the lyrics (sounds synthetic, not human), or **Clear words (beta)**: your lyrics spoken by a small voice model and tuned onto the melody | Realistic AI vocals (ACE-Step) |
+| Sing in my own voice (Voice studio) | Voice **matching**: the melody moves into your recorded range and the singer is tuned toward your voice | Real voice clone of your own recorded voice (Seed-VC, GPU recommended) |
 | Instrumental mode | Full | Full |
 | Two versions per click, engines Lite / Studio / Wild | Full | One version per request |
 | Extend, remix, cover in another genre | Full | Extend, if the installed ACE-Step supports it |
@@ -31,6 +32,16 @@ A free music studio that runs in your browser. Describe a song, or write your ow
 The built-in voice sings on vowels, so the words are hard to make out. Turn on **Vocal style: Clear words** (Settings, or the Voice area on the Create page) and the lead vocal sings the actual words: a small text-to-speech model ([Kokoro-82M](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX), Apache-2.0, run with [kokoro-js](https://www.npmjs.com/package/kokoro-js)) speaks each lyric line in your browser, and each syllable is then stretched to its note and moved to the note's pitch (TD-PSOLA, `js/audio/psola.js`), like auto-tune. Harmony and ad-lib voices stay the built-in synth.
 
 Honest limits: it sounds robotic and heavily auto-tuned, not like a singer; it speaks English only (lines that aren't in Latin letters, such as Hindi or Nepali in Devanagari, are sung by the built-in voice); syllables can land on the wrong note when the voice says a word with more or fewer syllables than the lyrics suggest; and the first use downloads about 90 MB once (the app asks first), which the browser then keeps. Rendering takes longer: each distinct line is spoken once (then kept), and how long that takes depends on the device. If the download fails (offline, blocked, an old browser), songs use the built-in voice and a message says why.
+
+### Voice studio: sing in your own voice
+
+Open **Voice** in the menu (`#/voice`), tick **"This is my own voice. I'm recording myself, and I won't use this to imitate anyone else."**, and record yourself reading a short consent sentence with today's date, then a few spoken and sung phrases (15 to 30 seconds; it stops at 30). The take is checked for length, level and clipping, and stays in this browser (IndexedDB, a database of its own). **Delete my voice** removes it, its measurements and any cloned vocals.
+
+- **In the browser: voice matching, not cloning.** The take is measured on your device: your pitch (our own YIN tracker), your comfortable range ("Your comfortable range: A2 to E4"), roughly where your vowel resonances sit (LPC) and a spectral tilt. On Create, **Sing in: My voice** then moves the song's vocal line into your range by whole octaves (and, only when octaves aren't enough, a nearby key for the whole song), picks the lower or higher built-in singer from your recording and scales its vowel resonances toward yours. With Clear words the speaking voice is picked the same way, but its resonances aren't scaled. It still sounds like the built-in singer, not like you: no model in a browser can clone a voice and sing with it today.
+- **Real cloning needs your own local AI server.** With the optional server and [Seed-VC](https://github.com/Plachtaa/seed-vc) installed on your computer (a GPU is strongly recommended), Create offers **Clone with my local AI server (real clone)**: the song's vocals and your take go to that server only, it re-sings the vocals in your voice, and the app mixes them back with the other stems. Seed-VC is GPL-3.0 and a separate install that ZECOMPOSER's code never includes or imports; see [server/README.md](server/README.md).
+- **Consent rule: your own voice only.** Recording needs the consent box, comes only from the microphone (there is no file upload, so nobody else's recording can be used), and the server refuses a conversion without the consent field. Nothing is uploaded except to your own local AI server, and only when you turn cloning on.
+- Songs remember the voice they were made with. If it is deleted or recorded again, they use the built-in voice and say so. Share links and backups never carry your voice. The certificate PDF of a song in your voice says "Matched to the creator's own recorded voice" or "Cloned with consent".
+- The Vercel headers allow the microphone for the site itself (`Permissions-Policy: microphone=(self)`); GitHub Pages sets no such header. Recording needs https or localhost.
 
 Honest limits: the built-in voice is a formant synthesiser, so it sings the words but does not sound like a person, and the DSP stem splitter lets centred instruments leak into the vocals. The local AI server fixes both if you have the hardware. Its ACE-Step and AudioLDM2 adapters follow those models' documented APIs but have not yet been run on a real GPU. Songs are capped at 10 minutes.
 
@@ -97,7 +108,7 @@ Then in the app open **Settings → Local AI server**, turn it on and press **Te
 index.html, css/app.css      app shell and design system
 sw.js, manifest.webmanifest  offline service worker and install manifest (js/pwa.js registers it)
 js/app.js                    router, home page, shared-song page
-js/pages/                    create, lyrics, stems, video, sfx, library, explore, help, settings
+js/pages/                    create, voice, lyrics, stems, video, sfx, library, explore, help, settings
 js/ui/                       DOM helpers, player, song cards and dialog, rendering and downloads
 js/core/                     music theory, prompt parser, lyrics writer, composer (seeded)
 js/audio/                    synth instruments, singing voice, Clear words voice, renderer, sound effects, stem splitter
@@ -129,6 +140,7 @@ npm run test:ui                  # end to end: create, play, every download, sha
 npm run test:a11y                # accessibility and phone layout: axe-core, tap targets, keyboard, at 360/768/1280 px
 npm run test:offline             # service worker: works offline, under /zemu/, on a hanging network, update toast
 npm run test:clear               # Clear words: asks before the download, falls back when blocked, sings with a stand-in voice
+npm run test:voice               # Voice studio with a fake microphone: consent, record, analyse, save, sing in My voice, clone via a stand-in server, delete
 python -m pytest server/tests    # local AI server (pip install -r server/requirements.txt pytest)
 ```
 
@@ -138,6 +150,6 @@ python -m pytest server/tests    # local AI server (pip install -r server/requir
 - `vendor/lame.min.js` is lamejs, LGPL-3.0 (see `vendor/LICENSE-lamejs.txt`).
 - Clear words loads kokoro-js (Apache-2.0) from the jsDelivr CDN and the Kokoro-82M model (Apache-2.0) from Hugging Face at run time; neither is stored in this repository.
 - Music made by the built-in engine is generated from code, with no samples or recordings of other works. ZECOMPOSER claims no ownership of it. This is not legal advice.
-- Local AI models have their own licences: ACE-Step Apache-2.0, Demucs MIT, AudioLDM2 weights CC BY-NC-SA 4.0 (non-commercial), Ollama MIT plus the licence of the model you pull.
+- Local AI models have their own licences: ACE-Step Apache-2.0, Demucs MIT, AudioLDM2 weights CC BY-NC-SA 4.0 (non-commercial), Ollama MIT plus the licence of the model you pull, Seed-VC GPL-3.0 (run as a separate program from your own copy; not part of this repository).
 
 Design decisions and the reasons for them are in [DECISIONS.md](DECISIONS.md).

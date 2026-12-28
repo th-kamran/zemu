@@ -756,3 +756,26 @@ p a:not(.btn):not(.chip), li a:not(.btn):not(.chip), dd a:not(.btn), td a:not(.b
 .pwa-more { font-size: 14px; }
 .pwa-more summary { cursor: pointer; font-weight: 600; padding: 10px 0; line-height: 20px; }
 .pwa-more[open] summary { margin-bottom: 6px; }
+
+/* ---------- Voice studio ---------- */
+.vs-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.vs-col { display: grid; gap: 16px; }
+.vs-consent { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--cream); font-weight: 600; font-size: 14px; cursor: pointer; }
+.vs-consent input { width: 26px; height: 26px; margin: 0; flex: none; }
+.vs-consent input:focus-visible { outline: 3px solid rgba(10, 132, 255, 0.55); outline-offset: 2px; }
+.vs-script { margin: 0; padding-left: 22px; display: grid; gap: 8px; font-size: 14px; }
+.vs-sentence { font-style: italic; }
+.vs-controls { gap: 14px; }
+.vs-timer { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-2); }
+.vs-meter.hot > i { background: var(--bad); }
+.vs-status:empty { display: none; }
+.vs-status { margin: 0; font-weight: 600; font-size: 14px; }
+.vs-facts { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.vs-issues { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; }
+.vs-issues li { padding: 10px 12px; border-radius: 12px; background: #fff6e5; }
+.vs-issues li.block { background: #ffe9e4; color: #8a1c05; }
+.vs-audio { width: 100%; max-width: 420px; }
+#vs-review:empty { display: none; }
+#vs-review h3:focus, .card h2:focus { outline: none; }
+@media (max-width: 980px) { .vs-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .vs-consent { align-items: center; } .vs-consent input { width: 40px; height: 40px; } }

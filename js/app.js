@@ -27,6 +27,7 @@ import { initPwa } from './pwa.js';
 
 const PAGES = {
   create: () => import('./pages/create.js'),
+  voice: () => import('./pages/voice.js'),
   lyrics: () => import('./pages/lyrics.js'),
   stems: () => import('./pages/stems.js'),
   video: () => import('./pages/video.js'),
@@ -36,7 +37,7 @@ const PAGES = {
   help: () => import('./pages/help.js'),
   settings: () => import('./pages/settings.js'),
 };
-const TITLES = { home: 'Free AI music studio', create: 'Create', lyrics: 'Lyrics generator', stems: 'Stems & vocal remover', video: 'Lyric video', sfx: 'Sound effects', library: 'Library', explore: 'Explore', help: 'Help', settings: 'Settings', s: 'Shared song' };
+const TITLES = { home: 'Free AI music studio', create: 'Create', voice: 'Voice studio', lyrics: 'Lyrics generator', stems: 'Stems & vocal remover', video: 'Lyric video', sfx: 'Sound effects', library: 'Library', explore: 'Explore', help: 'Help', settings: 'Settings', s: 'Shared song' };
 
 const main = document.getElementById('main');
 let cleanup = null;

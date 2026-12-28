@@ -183,21 +183,22 @@ def mp(file_bytes=WAV, filename="song.wav", **fields):
 # --------------------------------------------------------------------------
 # health
 # --------------------------------------------------------------------------
-def test_health_without_models_reports_no_capabilities(make_client):
-    c = make_client()  # real adapters; no torch / models / Ollama in the test env
+def test_health_without_models_reports_no_capabilities(make_client, monkeypatch):
+    monkeypatch.delenv("SEEDVC_DIR", raising=False)
+    c = make_client()  # real adapters; no torch / models / Ollama / Seed-VC in the test env
     r = c.get("/api/health")
     assert r.status_code == 200
     body = r.json()
     assert body["ok"] is True and body["version"] == "1.0.0"
-    assert body["capabilities"] == {"song": False, "extend": False, "separate": False, "lyrics": False, "sfx": False}
-    assert set(body["models"]) == {"ace-step", "demucs", "ollama", "audioldm2"}
+    assert body["capabilities"] == {"song": False, "extend": False, "separate": False, "lyrics": False, "sfx": False, "voice": False}
+    assert set(body["models"]) == {"ace-step", "demucs", "ollama", "audioldm2", "seed-vc"}
     assert all(isinstance(v, str) and v for v in body["models"].values())
 
 
 def test_health_with_fakes(make_client):
     c = make_client(fakes())
     caps = c.get("/api/health").json()["capabilities"]
-    assert caps == {"song": True, "extend": True, "separate": True, "lyrics": True, "sfx": True}
+    assert caps == {"song": True, "extend": True, "separate": True, "lyrics": True, "sfx": True, "voice": False}
 
 
 def test_missing_model_returns_503(make_client):

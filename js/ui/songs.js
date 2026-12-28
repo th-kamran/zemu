@@ -13,6 +13,8 @@ import { renderScore, STEMS, STEM_LABELS } from '../audio/render.js';
 import { createRenderQueue, abortError, isAbortError } from '../audio/render-queue.js';
 import { coverBlob, drawCover } from '../media/art.js';
 import { getSettings } from '../store/settings.js';
+import { getVoiceProfile, knownVoiceId, onVoiceChange } from '../store/voice.js';
+import { applyVoiceFit, fitRange } from '../core/voice-fit.js';
 
 // The file writers load on first download, so the studio opens faster.
 const exporters = () => Promise.all([
@@ -40,7 +42,7 @@ export function songTags(song) {
   const out = [];
   if (GENRES[s.genre]) out.push({ text: GENRES[s.genre].name, color: GENRES[s.genre].color });
   if (MOODS[s.mood]) out.push({ text: MOODS[s.mood].name });
-  out.push({ text: s.instrumental ? 'Instrumental' : (s.voice === 'male' ? 'Male vocal' : 'Female vocal') });
+  out.push({ text: s.instrumental ? 'Instrumental' : s.voiceProfile ? 'My voice' : (s.voice === 'male' ? 'Male vocal' : 'Female vocal') });
   if (song.label) out.push({ text: song.label });
   return out;
 }
@@ -87,13 +89,18 @@ export function forget(id) { cache.delete(id); }
 // the same song share one render. Pass a signal to stop waiting: the render
 // is cancelled once no caller is waiting for it any more. Callers without a
 // signal (downloads) are never cancelled.
-export function renderSong(song, { onProgress, signal } = {}) {
+export function renderSong(song, { onProgress, signal } = {}, again = false) {
+  // A song sung in "My voice" needs to know the voice profile first.
+  if (!again && usesVoiceProfile(song) && knownVoiceId() === undefined) {
+    return getVoiceProfile().catch(() => null).then(() => renderSong(song, { onProgress, signal }, true));
+  }
   const style = vocalStyleOf(song);
+  const vk = voiceKeyOf(song);
   const hit = cache.get(song.id);
-  if (hit && fitsStyle(hit, style)) { remember(song.id, hit); onProgress && onProgress(1); return Promise.resolve(hit); }
-  // The vocal style is part of the job: a render with the other style
-  // already running is not joined.
-  return renders.request(`${song.id}|${style}`, async (report, jobSignal) => {
+  if (hit && fitsStyle(hit, style, vk)) { remember(song.id, hit); onProgress && onProgress(1); return Promise.resolve(hit); }
+  // The vocal style and voice are part of the job: a render with another
+  // style or voice already running is not joined.
+  return renders.request(`${song.id}|${style}|${vk}`, async (report, jobSignal) => {
     report(0.01);
     const out = song.source === 'ai' ? await decodeAiSong(song, jobSignal) : await renderEngineSong(song, report, jobSignal);
     // Nobody wants it any more: don't push a wanted song out of the cache.
@@ -105,14 +112,31 @@ export function renderSong(song, { onProgress, signal } = {}) {
 }
 
 async function renderEngineSong(song, report, signal) {
-  const score = compose(song.spec);
+  let score = compose(song.spec);
   report(0.03);
   const style = vocalStyleOf(song);
+  // "Sing in: My voice": the vocals move into the user's range and the
+  // built-in singer takes their base voice and vowel resonances. If the
+  // profile was deleted or recorded again, the song uses the built-in voice.
+  let voiceOpts = null, match = '';
+  const vk = voiceKeyOf(song);
+  if (usesVoiceProfile(song)) {
+    const prof = await getVoiceProfile();
+    if (prof && prof.id === song.spec.voiceProfile) {
+      const range = fitRange(prof.analysis);
+      if (range) score = applyVoiceFit(score, range);
+      voiceOpts = { base: prof.analysis.base === 'male' ? 'male' : 'female', formantScale: prof.analysis.formantScale };
+      match = 'matched';
+    } else {
+      match = 'missing';
+      clearNotice('voice-missing', 'This song was matched to a voice that has been deleted or recorded again, so it uses the built-in voice.');
+    }
+  }
   let leadVoice = null, used = 'synth', retry = false;
   let base = 0.03;
   if (style === 'clear') {
     try {
-      const out = await clearLead(score, song, signal, (v) => report(0.03 + v * 0.5));
+      const out = await clearLead(score, song, signal, (v) => report(0.03 + v * 0.5), voiceOpts?.base);
       if (out.samples) { leadVoice = out; used = 'clear'; }
       if (out.skipped.script) clearNotice('script', out.clearLines ? 'Lines not in Latin letters are sung by the built-in voice, since Clear words speaks English only.' : 'Clear words speaks English lyrics in Latin letters only, so this song uses the built-in voice.');
       else if (!out.clearLines) clearNotice('silent', 'The Clear words voice said nothing for these lyrics, so this song uses the built-in voice.');
@@ -123,11 +147,131 @@ async function renderEngineSong(song, report, signal) {
     }
     base = 0.53;
   }
-  const r = await renderScore(score, { signal, leadVoice, onProgress: (v) => report(base + v * (0.98 - base)) });
+  let r = await renderScore(score, { signal, leadVoice, voice: voiceOpts, onProgress: (v) => report(base + v * (0.98 - base)) });
+  if (vk.startsWith('c:') && match === 'matched') {
+    try { r = await withClonedVocals(r, song.cloneVocals, signal); match = 'cloned'; }
+    catch (e) {
+      if (isAbortError(e) || signal?.aborted) throw abortError(signal);
+      clearNotice('clone-bad', 'The cloned vocals of this song could not be read, so it uses the matched built-in voice.');
+    }
+  }
   const spb = 60 / score.bpm;
   const lyricLines = score.lyricLines.map((l) => ({ t: LEAD_IN + l.t * spb, d: l.d * spb, text: l.text, section: l.section }));
   if (!song.duration || Math.abs(song.duration - r.duration) > 0.5) song.duration = r.duration;
-  return { mix: r.mix, stems: r.stems, sampleRate: r.sampleRate, duration: r.duration, score, lyricLines, vocal: { style, used, retry } };
+  return { mix: r.mix, stems: r.stems, sampleRate: r.sampleRate, duration: r.duration, score, lyricLines, vocal: { style, used, retry, ...(vk ? { voiceKey: vk, match } : {}) } };
+}
+
+// ---------- My voice (Voice studio) ----------
+export function usesVoiceProfile(song) {
+  return song?.source === 'engine' && !song.spec?.instrumental && typeof song.spec?.voiceProfile === 'string' && !!song.spec.voiceProfile;
+}
+
+// '' (built-in voice), 'm:<id>' (matched to the current profile), 'c:<id>'
+// (cloned vocals from the user's own server) or 'm:none' (the profile it was
+// made with is gone, so the built-in voice sings).
+function voiceKeyOf(song) {
+  if (!usesVoiceProfile(song)) return '';
+  const id = song.spec.voiceProfile;
+  if (knownVoiceId() !== id) return 'm:none';
+  return song.cloneVocals instanceof Blob && song.cloneOf === id ? `c:${id}` : `m:${id}`;
+}
+
+// A new or deleted profile: renders made with the old one go.
+onVoiceChange(() => {
+  for (const [id, v] of [...cache]) if (v.vocal?.voiceKey) cache.delete(id);
+});
+
+// The score a song is sung from (MIDI downloads use it too).
+export async function scoreFor(song) {
+  let score = compose(song.spec);
+  if (usesVoiceProfile(song)) {
+    const prof = await getVoiceProfile();
+    const range = prof && prof.id === song.spec.voiceProfile ? fitRange(prof.analysis) : null;
+    if (range) score = applyVoiceFit(score, range);
+  }
+  return score;
+}
+
+// What the certificate says about the voice, or undefined for the built-in one.
+async function voiceLine(song) {
+  if (!usesVoiceProfile(song)) return undefined;
+  const prof = await getVoiceProfile();
+  if (!prof || prof.id !== song.spec.voiceProfile) return undefined;
+  if (song.cloneVocals instanceof Blob && song.cloneOf === prof.id) return "Cloned with consent from the creator's own recorded voice (on the creator's own local AI server)";
+  return "Matched to the creator's own recorded voice (range and tone; the built-in singer sings)";
+}
+
+function activeLevel(ch) {
+  const [L, R] = ch;
+  const win = 4096;
+  let sum = 0, n = 0;
+  for (let s = 0; s + win < L.length; s += win) {
+    let e = 0;
+    for (let j = s; j < s + win; j += 4) e += L[j] * L[j] + R[j] * R[j];
+    e /= win / 2;
+    if (e > 1e-7) { sum += e; n++; }
+  }
+  return n ? Math.sqrt(sum / n) : 0;
+}
+
+// Swap the vocals stem for the converted one and remix: the new vocals are
+// levelled to the old ones, and the mix is kept under full scale.
+async function withClonedVocals(r, blob, signal) {
+  if (!r.stems?.vocals) return r;
+  const data = await unlessAborted(blob.arrayBuffer(), signal);
+  const ctx = new OfflineAudioContext(2, 1, r.sampleRate);
+  const buf = await unlessAborted(ctx.decodeAudioData(data), signal);
+  const n = r.mix[0].length;
+  const L = new Float32Array(n), R = new Float32Array(n);
+  const a = buf.getChannelData(0), b = buf.numberOfChannels > 1 ? buf.getChannelData(1) : a;
+  L.set(a.subarray(0, Math.min(n, a.length))); R.set(b.subarray(0, Math.min(n, b.length)));
+  const old = r.stems.vocals;
+  const want = activeLevel(old), have = activeLevel([L, R]);
+  if (!(have > 0)) throw new Error('The cloned vocals are silent.');
+  const k = Math.min(20, Math.max(0.05, want / have));
+  const mL = new Float32Array(n), mR = new Float32Array(n);
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    L[i] *= k; R[i] *= k;
+    mL[i] = r.mix[0][i] - old[0][i] + L[i];
+    mR[i] = r.mix[1][i] - old[1][i] + R[i];
+    peak = Math.max(peak, Math.abs(mL[i]), Math.abs(mR[i]));
+  }
+  if (peak > 0.99) { const g = 0.99 / peak; for (let i = 0; i < n; i++) { mL[i] *= g; mR[i] *= g; } }
+  return { ...r, mix: [mL, mR], stems: { ...r.stems, vocals: [L, R] } };
+}
+
+// "Clone with my local AI server (real clone)": the song's matched vocals
+// stem and the user's own recorded take go to their own server (Seed-VC),
+// which returns the vocals in their voice. The song keeps the result
+// (song.cloneVocals, song.cloneOf) and is mixed with it from then on. The
+// caller saves the song.
+export async function cloneSongVocals(song, { onProgress, signal } = {}) {
+  const report = (v, s) => { if (onProgress) { try { onProgress(v, s); } catch { /* UI */ } } };
+  const s = getSettings();
+  if (!s.aiEnabled) throw new Error('Turn on your local AI server in Settings first.');
+  const prof = await getVoiceProfile();
+  if (!usesVoiceProfile(song) || !prof || prof.id !== song.spec.voiceProfile) throw new Error('This song is not sung in your current voice, so it can’t be cloned.');
+  const { LocalAI } = await import('../ai/local.js');
+  const ai = new LocalAI(s.aiUrl, s.aiToken);
+  const health = await ai.health({ signal });
+  if (!health.capabilities?.voice) throw new Error('Your local AI server has no voice conversion model (Seed-VC) installed');
+  const plain = { ...song, cloneVocals: undefined, cloneOf: undefined };
+  const r = await renderSong(plain, { signal, onProgress: (v) => report(v * 0.15, 'rendering') });
+  if (!r.stems?.vocals) throw new Error('This song has no vocals to clone.');
+  const [L, R] = r.stems.vocals;
+  const mono = new Float32Array(L.length);
+  for (let i = 0; i < L.length; i++) mono[i] = 0.5 * (L[i] + R[i]);
+  const { encodeWav } = await import('../export/wav.js');
+  const vocal = new Blob([encodeWav([mono], r.sampleRate)], { type: 'audio/wav' });
+  const out = await ai.voiceConvert(vocal, prof.take, { signal, onProgress: (p, st) => report(0.15 + 0.85 * (p || 0), st) });
+  // Deleted or recorded again while the server worked: keep nothing.
+  const now = await getVoiceProfile();
+  if (!now || now.id !== prof.id) throw new Error('Your voice was deleted or recorded again while it was being cloned, so the result was thrown away.');
+  song.cloneVocals = out;
+  song.cloneOf = prof.id;
+  forget(song.id);
+  return song;
 }
 
 // ---------- Clear words lead vocal ----------
@@ -148,13 +292,13 @@ export function vocalStyleOf(song) {
 // again once the voice is ready.
 let kokoroMod = null;
 const clearVoiceReady = () => !!kokoroMod?.isClearVoiceReady();
-function fitsStyle(hit, style) {
-  if (!hit.vocal) return style === 'synth';
-  if (hit.vocal.style !== style) return false;
+function fitsStyle(hit, style, vk = '') {
+  if (!hit.vocal) return style === 'synth' && !vk;
+  if (hit.vocal.style !== style || (hit.vocal.voiceKey || '') !== vk) return false;
   return !(hit.vocal.used !== style && hit.vocal.retry && clearVoiceReady());
 }
 
-async function clearLead(score, song, signal, report) {
+async function clearLead(score, song, signal, report, voiceBase) {
   const [cv, kk] = await clearModules();
   const lines = cv.leadLines(score, LEAD_IN);
   // Nothing the English voice can say: no download for it.
@@ -170,7 +314,7 @@ async function clearLead(score, song, signal, report) {
   try { tts = await kk.loadClearVoice({ wait: LOAD_WAIT_MS, signal }); }
   finally { stop && stop(); }
   const length = Math.ceil((score.seconds + LEAD_IN + 3) * RENDER_RATE);
-  return cv.renderClearLead(score, { tts, voice: song.spec.voice, sampleRate: RENDER_RATE, length, leadIn: LEAD_IN, signal, onProgress: (v) => report(0.15 + 0.85 * v) });
+  return cv.renderClearLead(score, { tts, voice: voiceBase || song.spec.voice, sampleRate: RENDER_RATE, length, leadIn: LEAD_IN, signal, onProgress: (v) => report(0.15 + 0.85 * v) });
 }
 
 function clearFailText(e) {
@@ -293,12 +437,13 @@ export async function downloadAs(song, format, { onProgress } = {}) {
       title: songTitle(song), artist: s.artist || undefined, createdAt: new Date(song.createdAt || Date.now()).toISOString(),
       genre: song.source === 'ai' ? 'Local AI' : GENRES[song.spec.genre]?.name, bpm: song.spec.bpm, key: song.spec.key != null ? `${NOTE_NAMES[song.spec.key]} ${song.spec.scale || ''}`.trim() : undefined,
       durationSec: song.duration, seed: song.spec.seed, engine: song.source === 'ai' ? 'Local AI server' : (song.spec.engine || 'studio'), songId: song.id,
+      voice: await voiceLine(song),
     });
     downloadBlob(new Blob([pdf], { type: 'application/pdf' }), `${name} - certificate.pdf`); return;
   }
   if (format === 'midi') {
     if (song.source === 'ai') throw new Error('MIDI is only available for songs made by the built-in engine.');
-    downloadBlob(new Blob([scoreToMidi(compose(song.spec))], { type: 'audio/midi' }), `${name}.mid`); return;
+    downloadBlob(new Blob([scoreToMidi(await scoreFor(song))], { type: 'audio/midi' }), `${name}.mid`); return;
   }
   const r = await renderSong(song, { onProgress: (v) => onProgress && onProgress(v * 0.5) });
   if (format === 'wav') { downloadBlob(new Blob([encodeWav(r.mix, r.sampleRate)], { type: 'audio/wav' }), `${name}.wav`); onProgress && onProgress(1); return; }

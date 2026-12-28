@@ -66,7 +66,7 @@ const seed = await page.evaluate(async () => {
   return { id: a.id, share: new URL(await shareUrl(a.spec)).hash };
 });
 
-const ROUTES = ['#/', '#/create', '#/lyrics', '#/stems', '#/video', '#/sfx', '#/library', '#/explore', '#/help', '#/help/ai', '#/settings', `#/video/${seed.id}`, seed.share];
+const ROUTES = ['#/', '#/create', '#/voice', '#/lyrics', '#/stems', '#/video', '#/sfx', '#/library', '#/explore', '#/help', '#/help/ai', '#/settings', `#/video/${seed.id}`, seed.share];
 const name = (r) => (r === seed.share ? '#/s (share link)' : r.replace(seed.id, ':id'));
 
 // Layout facts measured inside the page.

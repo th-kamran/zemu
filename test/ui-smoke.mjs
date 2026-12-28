@@ -196,7 +196,7 @@ check(sw.playsB && !sw.aRendered && sw.errorToasts === 0, 'switching songs cance
 await page.evaluate(async () => (await import('/js/ui/player.js')).stop());
 
 // Every page loads without errors
-for (const p of ['lyrics', 'stems', 'video', 'sfx', 'library', 'explore', 'help', 'help/ai', 'settings', 'nope']) {
+for (const p of ['voice', 'lyrics', 'stems', 'video', 'sfx', 'library', 'explore', 'help', 'help/ai', 'settings', 'nope']) {
   await page.goto(base + '/index.html#/' + p);
   await page.waitForSelector('.page > *', { timeout: 15000 });
   check(true, `page ${p} renders`);

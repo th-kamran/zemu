@@ -8,13 +8,16 @@ import { ENGINES, MAX_SONG_SECONDS } from '../core/composer.js';
 import { parsePrompt, titleCase, looksLikeLyrics } from '../core/prompt.js';
 import { writeLyrics, parseLyrics } from '../core/lyrics.js';
 import { randomSeed } from '../core/rng.js';
-import { makeSong, renderSong, isAbortError } from '../ui/songs.js';
+import { makeSong, renderSong, isAbortError, cloneSongVocals } from '../ui/songs.js';
 import { songRow, setNewSongHandler } from '../ui/songcard.js';
 import * as player from '../ui/player.js';
 import { listSongs, saveSong, wasDeleted, newId, onChange as onLibraryChange } from '../store/library.js';
 import { getSettings, setSettings } from '../store/settings.js';
 import { LocalAI } from '../ai/local.js';
 import { vocalStyleControl } from '../ui/vocal-style.js';
+import { getVoiceProfile, onVoiceChange } from '../store/voice.js';
+import { fitRange } from '../core/voice-fit.js';
+import { noteName } from '../audio/voice-analysis.js';
 
 export const title = 'Create';
 
@@ -63,6 +66,59 @@ export function render(root, args, state) {
   };
   setBtn(false);
 
+  // "Sing in: Built-in voice / My voice", shown once a voice profile exists
+  // (Voice studio). It lives outside drawPanel so it survives redraws.
+  let profile = null;
+  let cloneReady = false; // the local AI server reported voice conversion
+  const singInRow = h('div', { class: 'stack' });
+  let voiceField = null;
+  const singingMine = () => !!profile && getSettings().singIn === 'mine';
+  function drawSingIn() {
+    if (voiceField) voiceField.hidden = singingMine();
+    if (!profile) {
+      mount(singInRow, h('div', { class: 'hint' }, 'Want songs in your own range and tone? ', h('a', { href: '#/voice' }, 'Record your voice in the Voice studio'), '.'));
+      return;
+    }
+    const range = fitRange(profile.analysis);
+    const a = profile.analysis;
+    const hint = h('div', { class: 'hint', id: 'create-singin-hint' });
+    const setHint = () => {
+      hint.textContent = singingMine()
+        ? `Matched to your recording: the melody moves into your range (${noteName(a.comfortLow)} to ${noteName(a.comfortHigh)}) and the ${a.base === 'male' ? 'lower' : 'higher'} built-in singer is tuned toward your voice. It still sounds synthetic, not like you.`
+        : 'The standard built-in singer.';
+    };
+    setHint();
+    const control = seg([['builtin', 'Built-in voice'], ['mine', 'My voice']], getSettings().singIn, (v) => {
+      setSettings({ singIn: v });
+      setHint();
+      if (voiceField) voiceField.hidden = singingMine();
+      drawClone();
+    }, { label: 'Sing in' });
+    const cloneBox = h('div');
+    function drawClone() {
+      if (!singingMine() || !cloneReady || !getSettings().aiEnabled) { cloneBox.replaceChildren(); return; }
+      mount(cloneBox, switchEl('Clone with my local AI server (real clone)', getSettings().voiceClone, (v) => setSettings({ voiceClone: v })),
+        h('div', { class: 'hint' }, 'After the first version is made, its vocals and your recorded take go to your own AI server (Seed-VC), which sings them in your voice. This can take minutes. Nothing goes anywhere else.'));
+    }
+    drawClone();
+    mount(singInRow, h('div', { role: 'group', 'aria-labelledby': 'create-singin-l', class: 'vocal-style' },
+      h('span', { class: 'set-label vs-label', id: 'create-singin-l' }, 'Sing in'), control, hint), range ? null : h('div', { class: 'hint' }, 'Your recording had no clear pitch reading, so the range stays as it is.'), cloneBox);
+  }
+  async function loadProfile() {
+    profile = await getVoiceProfile().catch(() => null);
+    if (!alive) return;
+    drawSingIn();
+    if (profile && settings.aiEnabled && !cloneReady) {
+      try {
+        const health = await new LocalAI(settings.aiUrl, settings.aiToken).health({ signal: left.signal });
+        cloneReady = !!health.capabilities?.voice;
+      } catch { cloneReady = false; }
+      if (alive && cloneReady) drawSingIn();
+    }
+  }
+  let alive = true;
+  const offVoice = onVoiceChange(() => loadProfile());
+
   const aiRow = h('div');
   const drawAi = () => {
     if (!settings.aiEnabled) { aiRow.replaceChildren(); form.useAi = false; return; }
@@ -73,7 +129,9 @@ export function render(root, args, state) {
   function drawPanel() {
     modeSeg.set(form.mode);
     const voiceSeg = seg([['female', 'Female'], ['male', 'Male']], form.voice, (v) => { form.voice = v; }, { label: 'Voice' });
-    const voiceWrap = h('div', { hidden: form.instrumental, class: 'stack' }, field('Voice', voiceSeg), vocalStyleControl({ id: 'create-vocal-style' }));
+    voiceField = field('Voice', voiceSeg);
+    voiceField.hidden = singingMine();
+    const voiceWrap = h('div', { hidden: form.instrumental, class: 'stack' }, singInRow, voiceField, vocalStyleControl({ id: 'create-vocal-style' }));
     const instSwitch = switchEl('Instrumental (no vocals)', form.instrumental, (v) => { form.instrumental = v; voiceWrap.hidden = v; if (lyricsWrap) lyricsWrap.hidden = v; });
     const engineSeg = seg(Object.entries(ENGINES).map(([k, e]) => [k, e.name.replace('ZE-1 ', '')]), form.engine, (v) => { form.engine = v; setSettings({ engine: v }); engineNote.textContent = ENGINES[v].note; }, { label: 'Engine' });
     const engineNote = h('div', { class: 'hint' }, ENGINES[form.engine].note);
@@ -196,6 +254,9 @@ export function render(root, args, state) {
         topic: (form.title || p.topic || '').toLowerCase().slice(0, 60), instruments: p.instruments,
       };
     }
+    // My voice: the song remembers which recording it is matched to, and the
+    // built-in singer's base voice follows that recording.
+    if (!spec.instrumental && singingMine()) { spec.voiceProfile = profile.id; spec.voice = profile.analysis.base === 'male' ? 'male' : 'female'; }
     const out = [];
     for (let i = 0; i < n; i++) out.push({ ...spec, seed: (seed0 + i * 7919) >>> 0 });
     // Version 2 keeps the same title and lyrics so the two are comparable.
@@ -244,8 +305,28 @@ export function render(root, args, state) {
           toast('Could not make this song: ' + (e.message || e), 'error', 8000);
         }
       }
+      const lead = made[0];
+      if (lead.spec.voiceProfile && cloneReady && getSettings().voiceClone && getSettings().aiEnabled && !wasDeleted(lead) && !left.signal.aborted) await cloneFirst(lead);
     } finally {
       busy = false; setBtn(false);
+    }
+  }
+
+  // Real clone on the user's own server; the song keeps the matched voice
+  // if anything goes wrong.
+  async function cloneFirst(s) {
+    const t = toast('Cloning the vocals on your local AI server…', '', 3600000);
+    try {
+      await cloneSongVocals(s, { signal: left.signal, onProgress: (v) => { t.textContent = `Cloning the vocals on your local AI server… ${Math.round(v * 100)}%`; } });
+      t.remove();
+      if (wasDeleted(s)) return;
+      await saveSong(s);
+      player.invalidate(s.id);
+      toast('The vocals are now in your own voice (cloned on your server).', 'ok', 6000);
+    } catch (e) {
+      t.remove();
+      if (isAbortError(e)) return;
+      toast(`Cloning didn’t work (${String(e.message || e).replace(/[.\s]+$/, '')}), so the song keeps the matched voice.`, 'error', 9000);
     }
   }
 
@@ -299,6 +380,7 @@ export function render(root, args, state) {
   });
 
   drawPanel();
+  loadProfile();
   mount(root,
     h('div', { class: 'page-head' }, h('div', {}, h('div', { class: 'eyebrow' }, 'Studio'), h('h1', {}, 'Create a ', h('span', { class: 'em' }, 'song')), h('p', { class: 'muted' }, 'Full songs with vocals or instrumentals, made in your browser.'))),
     h('div', { class: 'studio' },
@@ -321,5 +403,5 @@ export function render(root, args, state) {
     if (!songs.length) showEmpty();
   });
 
-  return () => { left.abort(); setNewSongHandler(undefined); unsubLibrary(); };
+  return () => { alive = false; left.abort(); offVoice(); setNewSongHandler(undefined); unsubLibrary(); };
 }

@@ -35,7 +35,11 @@ function impulse(ctx, seconds, decay, seed) {
 // through the lead track's own gain, pan and the vocals bus effects, and
 // the built-in voice sings only the lead notes in synthNotes. Harmony and
 // ad-lib voices are sung as always. Without it nothing changes.
-export async function renderScore(score, { sampleRate = 44100, onProgress, signal, leadVoice = null } = {}) {
+//
+// voice (optional, Voice studio): { base: 'male' | 'female', formantScale }
+// sings every voice track with that base voice and its vowel resonances
+// scaled. Without it the song's own spec.voice is used, as always.
+export async function renderScore(score, { sampleRate = 44100, onProgress, signal, leadVoice = null, voice = null } = {}) {
   if (signal?.aborted) throw abortError(signal);
   const spec = score.spec;
   const g = score.genre || {};
@@ -122,7 +126,10 @@ export async function renderScore(score, { sampleRate = 44100, onProgress, signa
     while (next < events.length && events[next].t < limit) {
       const { tr, tg, n, t } = events[next++];
       const dur = Math.max(0.03, n.d * secPerBeat);
-      if (tr.inst === 'voice') sing(kit, tg, t, dur, n.m, n.v, n, spec.voice);
+      if (tr.inst === 'voice') {
+        if (voice) sing(kit, tg, t, dur, n.m, n.v, n, voice.base === 'male' ? 'male' : 'female', voice.formantScale);
+        else sing(kit, tg, t, dur, n.m, n.v, n, spec.voice);
+      }
       else kit.play(tr.inst, tg, t, dur, n.m, n.v, { ...n, seconds: dur, beatSec: secPerBeat });
     }
   };

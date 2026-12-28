@@ -2,7 +2,8 @@
 //
 // The server runs free open-weight models on the user's own computer
 // (ACE-Step songs with vocals, Demucs stems, Ollama lyrics, AudioLDM 2 sound
-// effects). Long jobs are submitted, polled every 1.5 s, then downloaded.
+// effects, Seed-VC voice conversion of the user's own voice). Long jobs
+// are submitted, polled every 1.5 s, then downloaded.
 //
 // Note: aborting stops waiting in the browser; a job the server has already
 // started keeps running there until it finishes (one worker, one job at a time).
@@ -187,6 +188,21 @@ export class LocalAI {
     fd.append('file', file, uploadName(file));
     fd.append('stems', s);
     return this._runJob('/api/separate', { method: 'POST', body: fd, timeout: UPLOAD_TIMEOUT_MS }, opts);
+  }
+
+  // Voice studio, "real clone": `vocal` is the song's vocals stem (WAV) and
+  // `reference` the user's own recorded take (WAV, 1-30 s, recorded after
+  // the consent box). The server (Seed-VC) returns the vocals in that voice.
+  async voiceConvert(vocal, reference, { pitchShift = 0, ...opts } = {}) {
+    if (!(vocal instanceof Blob) || !(reference instanceof Blob)) throw new Error('Voice conversion needs the vocals and your recorded voice.');
+    const shift = Number(pitchShift);
+    if (!Number.isInteger(shift) || shift < -12 || shift > 12) throw new Error('The pitch shift must be a whole number from -12 to 12.');
+    const fd = new FormData();
+    fd.append('vocal', vocal, 'vocal.wav');
+    fd.append('reference', reference, 'reference.wav');
+    fd.append('consent', 'own-voice');
+    fd.append('pitch_shift', String(shift));
+    return this._runJob('/api/voice/convert', { method: 'POST', body: fd, timeout: UPLOAD_TIMEOUT_MS }, opts);
   }
 
   async lyrics(params = {}, { signal } = {}) {

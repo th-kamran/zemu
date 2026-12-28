@@ -3,6 +3,7 @@
 
 import { h, icon, iconBtn, fmtTime, toast } from './dom.js';
 import { renderSong, songTitle, songSubtitle, coverCanvas, STEMS, isAbortError } from './songs.js';
+import { onVoiceChange } from '../store/voice.js';
 
 const listeners = new Set();
 let ctx = null;
@@ -201,6 +202,18 @@ export function unload(id) {
   hideBar(); emit();
 }
 export function playingData() { return data; }
+
+// The song's audio changed (its cloned vocals arrived, or the voice it was
+// sung in was deleted): drop the rendered copy, and play the new one if it
+// was playing.
+export function invalidate(id) {
+  if (!song || song.id !== id || loading) return;
+  const s = song, was = playing, at = currentTime();
+  pause();
+  data = null; buffers = null;
+  if (was) play(s, { at });
+}
+onVoiceChange(() => { if (song?.spec?.voiceProfile) invalidate(song.id); });
 
 function mediaSession() {
   if (!('mediaSession' in navigator) || !song) return;

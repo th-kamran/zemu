@@ -17,3 +17,10 @@ scipy
 #   pip install git+https://github.com/ace-step/ACE-Step.git
 # (Its version is deliberately not pinned here; the adapter adapts to the
 # installed pipeline's signature.)
+#
+# Seed-VC (GPL-3.0, optional, for "Sing in my own voice"): NOT installed by this
+# file and never imported by the server. Clone it into its own folder with its
+# own environment and point SEEDVC_DIR (and SEEDVC_PYTHON) at it:
+#   git clone https://github.com/Plachtaa/seed-vc.git ~/seed-vc
+#   cd ~/seed-vc && python -m venv .venv && .venv/bin/pip install -r requirements.txt
+# A GPU is strongly recommended. See server/README.md.

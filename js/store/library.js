@@ -113,10 +113,11 @@ export async function clearLibrary() {
   changed();
 }
 
-// Backup: settings-only songs as JSON (audio blobs are left out).
+// Backup: settings-only songs as JSON (audio blobs, and vocals cloned in the
+// user's own voice, are left out).
 export async function exportLibrary() {
   const songs = await listSongs();
-  return JSON.stringify({ app: 'zecomposer', version: 1, exportedAt: new Date().toISOString(), songs: songs.map(({ audio, ...rest }) => rest) }, null, 1);
+  return JSON.stringify({ app: 'zecomposer', version: 1, exportedAt: new Date().toISOString(), songs: songs.map(({ audio, cloneVocals, cloneOf, ...rest }) => rest) }, null, 1);
 }
 
 export async function importLibrary(text, cleanSpec) {
@@ -131,6 +132,9 @@ export async function importLibrary(text, cleanSpec) {
     if (raw.source && raw.source !== 'engine') continue; // local-AI audio isn't in backups
     let spec;
     try { spec = cleanSpec(raw.spec); } catch { continue; }
+    // "Sing in: My voice" songs keep the profile they were matched to; with
+    // another (or no) profile in this browser they use the built-in voice.
+    if (typeof raw.spec.voiceProfile === 'string' && /^[a-z0-9]{6,32}$/.test(raw.spec.voiceProfile) && !spec.instrumental) spec.voiceProfile = raw.spec.voiceProfile;
     let id = typeof raw.id === 'string' && /^[a-z0-9]{6,32}$/.test(raw.id) ? raw.id : newId();
     // Never overwrite a local-AI song (its audio isn't in any backup).
     const existing = await getSong(id);

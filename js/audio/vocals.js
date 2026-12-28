@@ -32,7 +32,9 @@ const SOFT = /^(m|n|l|r|w|y|v)/;
 // A note with `adlib` set is a backing ad-lib ("(oh yeah)"): it sings its own
 // words, so it keeps its consonants, but skips the breath noise and has a
 // vibrato rate of its own too.
-export function sing(kit, out, t, dur, midi, vel, note, voice = 'female') {
+// formantScale (Voice studio, "My voice") moves the vowel resonances toward
+// the user's own; 1 leaves the built-in voice exactly as it was.
+export function sing(kit, out, t, dur, midi, vel, note, voice = 'female', formantScale = 1) {
   const f = midiToFreq(midi);
   const harm = !!note.harm;
   const adlib = !!note.adlib;
@@ -66,7 +68,9 @@ export function sing(kit, out, t, dur, midi, vel, note, voice = 'female') {
   amp.gain.linearRampToValueAtTime(peak, vt + (SOFT.test(cons) ? 0.07 : 0.035));
   amp.gain.setTargetAtTime(peak * 0.85, vt + 0.1, 0.2);
   amp.gain.setTargetAtTime(0.0001, end, 0.04);
-  for (const [freq, a] of table) {
+  const fs = Number.isFinite(formantScale) && formantScale > 0 ? Math.min(1.3, Math.max(0.75, formantScale)) : 1;
+  for (const [f0, a] of table) {
+    const freq = fs === 1 ? f0 : f0 * fs;
     const bp = kit.filter('bandpass', freq, freq / (freq < 1000 ? 90 : 140));
     const g = kit.gain(a * 3.2);
     mix.connect(bp).connect(g).connect(amp);
@@ -81,7 +85,7 @@ export function sing(kit, out, t, dur, midi, vel, note, voice = 'female') {
   if (!adlib) {
     // Breath through the same mouth shape
     const n = kit.noiseSrc(vt, end + 0.1);
-    const nb = kit.filter('bandpass', table[1][0], 2);
+    const nb = kit.filter('bandpass', table[1][0] * fs, 2);
     const ng = kit.gain(0);
     ng.gain.setValueAtTime(0.0001, vt);
     ng.gain.linearRampToValueAtTime(vel * 0.025, vt + 0.05);

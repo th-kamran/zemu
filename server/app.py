@@ -31,11 +31,12 @@ from .adapters import AdapterUnavailable, default_adapters
 from .adapters.ollama import LyricsFailed, LyricsUnavailable
 from .config import Settings
 from .jobs import JobManager, QueueFull, is_valid_job_id
+from .audio_util import audio_duration
 from .uploads import read_audio_upload
 
 log = logging.getLogger("zecomposer")
 
-MULTIPART_PATHS = {"/api/extend", "/api/separate"}
+MULTIPART_PATHS = {"/api/extend", "/api/separate", "/api/voice/convert"}
 MAX_PARALLEL_UPLOADS = 2
 MAX_PARALLEL_LYRICS = 2
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -89,6 +90,19 @@ class ExtendForm(_Base):
 
 class SeparateForm(_Base):
     stems: Literal["2", "4"] = "2"
+
+
+class VoiceConvertForm(_Base):
+    # The browser sends this only for a take the user recorded of their own
+    # voice after ticking the consent box; the server keeps it as a reminder
+    # that conversion is for the user's own voice only.
+    consent: Literal["own-voice"]
+    pitch_shift: int = Field(0, ge=-12, le=12)
+
+    @field_validator("pitch_shift", mode="before")
+    @classmethod
+    def _empty_shift(cls, v: Any) -> Any:
+        return 0 if v in ("", None) else v
 
 
 class LyricsRequest(_Base):
@@ -348,6 +362,7 @@ def create_app(settings: Optional[Settings] = None, adapters: Optional[dict[str,
             "separate": adapter_status("separate"),
             "lyrics": adapter_status("lyrics"),
             "sfx": adapter_status("sfx"),
+            "voice": adapter_status("voice"),
         }
         models = {}
         for key, (_ok, msg) in statuses.items():
@@ -362,6 +377,7 @@ def create_app(settings: Optional[Settings] = None, adapters: Optional[dict[str,
                 "separate": statuses["separate"][0],
                 "lyrics": statuses["lyrics"][0],
                 "sfx": statuses["sfx"][0],
+                "voice": statuses["voice"][0],
             },
             "models": models,
         }
@@ -387,7 +403,7 @@ def create_app(settings: Optional[Settings] = None, adapters: Optional[dict[str,
         if manager.queued_count() + pending + extra > settings.max_queue:
             raise queue_full()
 
-    async def upload_job(request: Request, max_bytes: int) -> tuple[str, Path, Any]:
+    async def upload_job(request: Request, max_bytes: int, file_fields: Optional[tuple[str, ...]] = None) -> tuple[str, Path, Any]:
         if not upload_slots.acquire(blocking=False):
             raise HTTPException(
                 status_code=429,
@@ -401,7 +417,7 @@ def create_app(settings: Optional[Settings] = None, adapters: Optional[dict[str,
             try:
                 job_id, job_dir = manager.new_job_dir()
                 try:
-                    upload = await read_audio_upload(request, job_dir, max_bytes)
+                    upload = await read_audio_upload(request, job_dir, max_bytes, file_fields=file_fields)
                 except BaseException:
                     manager.discard_dir(job_dir)
                     raise
@@ -448,6 +464,31 @@ def create_app(settings: Optional[Settings] = None, adapters: Optional[dict[str,
             return JSONResponse({"error": _format_errors(errs), "detail": _plain_errors(errs)}, status_code=422)
         src, stems = upload.file_path, form.stems
         return submit("separate", "separate", lambda ctx: ad.separate(src, stems, ctx), job_id, job_dir)
+
+    @api.post("/voice/convert", status_code=202)
+    async def voice_convert(request: Request) -> dict:
+        ad = need("voice", "Voice conversion (Seed-VC)")
+        job_id, job_dir, upload = await upload_job(request, settings.max_voice_bytes, ("vocal", "reference"))
+
+        def reject(msg: str, status: int = 422) -> JSONResponse:
+            manager.discard_dir(job_dir)
+            return JSONResponse({"error": msg}, status_code=status)
+
+        try:
+            form = VoiceConvertForm.model_validate(upload.fields)
+        except ValidationError as e:
+            manager.discard_dir(job_dir)
+            errs = list(e.errors())
+            return JSONResponse({"error": _format_errors(errs), "detail": _plain_errors(errs)}, status_code=422)
+        vocal, reference = upload.files["vocal"].path, upload.files["reference"].path
+        ref_len = audio_duration(reference)
+        if ref_len is not None and not (1.0 <= ref_len <= settings.max_reference_seconds):
+            return reject("The reference must be 1 to 30 seconds of your own recorded voice.")
+        voc_len = audio_duration(vocal)
+        if voc_len is not None and not (0.5 <= voc_len <= settings.max_voice_seconds):
+            return reject("The vocals must be from half a second to 10 minutes long.")
+        params = form.model_dump()
+        return submit("voice", "voice", lambda ctx: ad.convert(vocal, reference, params, ctx), job_id, job_dir)
 
     lyrics_slots = threading.BoundedSemaphore(MAX_PARALLEL_LYRICS)
 

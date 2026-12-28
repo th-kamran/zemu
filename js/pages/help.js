@@ -24,6 +24,7 @@ const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener nore
 const FEATURES = [
   ['AI song generator', 'Built in. Full songs with intro, verses, chorus and bridge in 19 genres, made on your device. Two versions per click.'],
   ['Vocals', 'Built-in synthesised singing that follows your lyrics (it sounds robotic), plus real AI vocals through your own local AI server (ACE-Step).'],
+  ['Sing in my own voice', 'The Voice studio records your own voice (with your consent, from the microphone only). In the browser songs are matched to it: your range and tone, still the built-in singer. A real clone of your voice runs on your own local AI server with Seed-VC.'],
   ['Instrumental mode', 'Yes, with one switch.'],
   ['Custom lyrics', 'Yes. Use [Verse], [Chorus] and [Bridge] tags. Hindi and Nepali (Devanagari) work too.'],
   ['Lyrics generator', 'Built in, two drafts at a time. Optional AI lyrics with Ollama on your local server.'],

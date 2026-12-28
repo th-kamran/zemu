@@ -1,4 +1,7 @@
-"""Streaming multipart parser that writes ONE uploaded file straight to disk.
+"""Streaming multipart parser that writes uploaded files straight to disk.
+
+Most routes take ONE file (field ``file``); voice conversion takes two
+(``vocal`` and ``reference``), each in its own named field.
 
 FastAPI's ``UploadFile`` spools the whole body to a temp file before the route
 runs, so a size limit there is checked too late. This parser reads the request
@@ -28,18 +31,28 @@ MAX_PART_HEADER_BYTES = 8 * 1024  # one part header line (name or value)
 
 
 @dataclass
+class UploadedFile:
+    path: Path
+    ext: str
+    size: int = 0
+
+
+@dataclass
 class ParsedUpload:
     file_path: Optional[Path] = None
     file_ext: Optional[str] = None
     file_size: int = 0
     fields: dict[str, str] = field(default_factory=dict)
+    files: dict[str, UploadedFile] = field(default_factory=dict)
 
 
 class _State:
-    def __init__(self, dest_dir: Path, file_field: str, max_bytes: int) -> None:
+    def __init__(self, dest_dir: Path, file_fields: tuple[str, ...], max_bytes: int) -> None:
         self.dest_dir = dest_dir
-        self.file_field = file_field
+        self.file_fields = file_fields
+        self.file_field = file_fields[0]
         self.max_bytes = max_bytes
+        self._current: Optional[UploadedFile] = None
         self.result = ParsedUpload()
         self.error: Optional[HTTPException] = None
         self._hfield = b""
@@ -57,6 +70,7 @@ class _State:
 
     # callbacks ------------------------------------------------------------
     def on_part_begin(self) -> None:
+        self._current = None
         self._headers = {}
         self._name = None
         self._is_file = False
@@ -88,11 +102,12 @@ class _State:
         name = params.get(b"name", b"").decode("utf-8", "replace")
         self._name = name
         if b"filename" in params:
-            if name != self.file_field:
-                self.fail(400, f"Unexpected file field '{name[:40]}'. Send the audio as '{self.file_field}'.")
+            if name not in self.file_fields:
+                want = "' and '".join(self.file_fields)
+                self.fail(400, f"Unexpected file field '{name[:40]}'. Send the audio as '{want}'.")
                 return
-            if self.result.file_path is not None:
-                self.fail(400, "Send exactly one file.")
+            if name in self.result.files:
+                self.fail(400, "Send exactly one file." if len(self.file_fields) == 1 else f"Send exactly one file as '{name}'.")
                 return
             # The client's filename is used ONLY to read its extension.
             client_name = params.get(b"filename", b"").decode("utf-8", "replace")
@@ -104,10 +119,15 @@ class _State:
                 )
                 return
             self._is_file = True
-            path = self.dest_dir / f"upload{ext}"
+            # Server-chosen names only: "upload.wav", or the field's name.
+            stem = "upload" if len(self.file_fields) == 1 else name
+            path = self.dest_dir / f"{stem}{ext}"
             self._fh = open(path, "xb")
-            self.result.file_path = path
-            self.result.file_ext = ext
+            self._current = UploadedFile(path, ext)
+            self.result.files[name] = self._current
+            if name == self.file_field:
+                self.result.file_path = path
+                self.result.file_ext = ext
         else:
             self._field_count += 1
             if self._field_count > MAX_FIELDS:
@@ -118,7 +138,9 @@ class _State:
             return
         chunk = data[start:end]
         if self._is_file:
-            self.result.file_size += len(chunk)
+            self.result.file_size += len(chunk)  # all files together
+            if self._current is not None:
+                self._current.size += len(chunk)
             if self.result.file_size > self.max_bytes:
                 self.fail(413, f"File is too large (limit {self.max_bytes // (1024 * 1024)} MB).")
                 return
@@ -148,9 +170,16 @@ class _State:
 
 
 async def read_audio_upload(
-    request: Request, dest_dir: Path, max_bytes: int, file_field: str = "file"
+    request: Request,
+    dest_dir: Path,
+    max_bytes: int,
+    file_field: str = "file",
+    file_fields: Optional[tuple[str, ...]] = None,
 ) -> ParsedUpload:
-    """Parse a multipart request, saving the audio file into ``dest_dir``.
+    """Parse a multipart request, saving the audio file(s) into ``dest_dir``.
+
+    ``file_fields`` names every file the request must hold (default: just
+    ``file_field``); ``max_bytes`` caps all of them together.
 
     Raises HTTPException (400/411/413/415) on any problem. The caller owns
     ``dest_dir`` and must delete it if this raises.
@@ -170,7 +199,8 @@ async def read_audio_upload(
         except ValueError:
             raise HTTPException(status_code=400, detail="Bad Content-Length header.")
 
-    state = _State(dest_dir, file_field, max_bytes)
+    fields = tuple(file_fields) if file_fields else (file_field,)
+    state = _State(dest_dir, fields, max_bytes)
     callbacks = {
         "on_part_begin": state.on_part_begin,
         "on_part_data": state.on_part_data,
@@ -211,17 +241,22 @@ async def read_audio_upload(
         raise state.error
 
     res = state.result
-    if res.file_path is None:
-        raise HTTPException(status_code=400, detail=f"No audio file in field '{file_field}'.")
-    real = sniff_audio(res.file_path)
-    if real is None:
-        raise HTTPException(
-            status_code=415,
-            detail="That file does not look like audio (WAV, MP3, FLAC, OGG, M4A or AAC).",
-        )
-    if real != res.file_ext:
-        # Trust the bytes, not the name: give the file its real extension.
-        fixed = res.file_path.with_name(f"upload{real}")
-        res.file_path.rename(fixed)
-        res.file_path, res.file_ext = fixed, real
+    for name in fields:
+        if name not in res.files:
+            raise HTTPException(status_code=400, detail=f"No audio file in field '{name}'.")
+    for name, up in res.files.items():
+        real = sniff_audio(up.path)
+        if real is None:
+            raise HTTPException(
+                status_code=415,
+                detail="That file does not look like audio (WAV, MP3, FLAC, OGG, M4A or AAC)."
+                if len(fields) == 1 else f"The '{name}' file does not look like audio (WAV, MP3, FLAC, OGG, M4A or AAC).",
+            )
+        if real != up.ext:
+            # Trust the bytes, not the name: give the file its real extension.
+            fixed = up.path.with_name(up.path.stem + real)
+            up.path.rename(fixed)
+            up.path, up.ext = fixed, real
+        if name == fields[0]:
+            res.file_path, res.file_ext = up.path, up.ext
     return res
